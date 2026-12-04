@@ -216,9 +216,9 @@ class TestOmlxProvider:
             prov = self._detector({
                 "omlx_base_url": "http://192.168.20.11:8001/",
                 "omlx_api_key": "omlx-test-key",
-                "omlx_model": '["Qwen3.8-Flash-Next-Uncensored-oQ4e-mtp"]',
+                "omlx_model": '["Qwen4-35B-A3B-oQ8e-mtp"]',
             }).create_provider("omlx")
-        assert prov.models == ["Qwen3.8-Flash-Next-Uncensored-oQ4e-mtp"]
+        assert prov.models == ["Qwen4-35B-A3B-oQ8e-mtp"]
         assert client.call_args.kwargs["base_url"] == "http://192.168.20.11:8001/v1"
         assert client.call_args.kwargs["timeout"] == 1800
 

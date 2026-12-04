@@ -861,7 +861,7 @@ async def update_ai_settings(
     ollama_model: str = Form('["gpt-oss:20b"]'),
     omlx_base_url: str = Form(None),
     omlx_api_key: str = Form(None),
-    omlx_model: str = Form('["Qwen3.8-Flash-Next-Uncensored-oQ4e-mtp"]')
+    omlx_model: str = Form('["Qwen4-35B-A3B-oQ8e-mtp"]')
 ):
     from app.infra.database import get_db_connection
     import json
