@@ -95,7 +95,7 @@ def init_db():
         ollama_model TEXT DEFAULT 'gpt-oss:20b',
         omlx_base_url TEXT,
         omlx_api_key TEXT,
-        omlx_model TEXT DEFAULT 'Qwen4-35B-A3B-oQ8e-mtp',
+        omlx_model TEXT DEFAULT 'Qwen4-35B-A3B-Uncensored-oQ8e-mtp',
         app_external_url TEXT,
         
         enable_feed_auth INTEGER DEFAULT 0,
@@ -284,7 +284,7 @@ Transcript Context: {transcript_context}""",))
         # oMLX (on the Studio) provider
         "ALTER TABLE app_settings ADD COLUMN omlx_base_url TEXT",
         "ALTER TABLE app_settings ADD COLUMN omlx_api_key TEXT",
-        "ALTER TABLE app_settings ADD COLUMN omlx_model TEXT DEFAULT 'Qwen4-35B-A3B-oQ8e-mtp'",
+        "ALTER TABLE app_settings ADD COLUMN omlx_model TEXT DEFAULT 'Qwen4-35B-A3B-Uncensored-oQ8e-mtp'",
         "ALTER TABLE episodes ADD COLUMN processing_flags TEXT",
         "ALTER TABLE app_settings ADD COLUMN gemini_api_key TEXT",
         "ALTER TABLE app_settings ADD COLUMN app_external_url TEXT",
