@@ -802,7 +802,7 @@ class AdDetector:
                 raise ValueError("No Studio oMLX API key set (Admin > AI or OMLX_API_KEY)")
             models_list = (self._parse_model_setting(model, []) if model else
                            self._parse_model_setting(self.settings.get('omlx_model') or '',
-                                                     ['Qwen4-35B-A3B-oQ8e-mtp']))
+                                                     ['Qwen4-35B-A3B-Uncensored-oQ8e-mtp']))
             return OpenAIProvider([api_key], models_list,
                                   base_url=base_url.rstrip('/') + "/v1", timeout=1800)
 
