@@ -1,12 +1,16 @@
 FROM python:3.11-slim
 
 # Install system dependencies (FFmpeg is required)
-RUN apt-get update && apt-get install -y ffmpeg \
+# apt-get upgrade pulls Debian security fixes the base image has not picked up yet.
+RUN apt-get update && apt-get upgrade -y && apt-get install -y ffmpeg \
     git \
     wget \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+
+# Keep the base image's pip/setuptools/wheel current (setuptools vendors jaraco.context).
+RUN pip install --no-cache-dir -U pip setuptools wheel
 
 # Install CPU-only PyTorch (Save ~3GB)
 RUN pip install --no-cache-dir torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
