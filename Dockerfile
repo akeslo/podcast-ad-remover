@@ -2,7 +2,8 @@ FROM python:3.11-slim
 
 # Install system dependencies (FFmpeg is required)
 # apt-get upgrade pulls Debian security fixes the base image has not picked up yet.
-RUN apt-get update && apt-get upgrade -y && apt-get install -y ffmpeg \
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends ffmpeg \
+    ca-certificates \
     git \
     wget \
     && rm -rf /var/lib/apt/lists/*
@@ -31,6 +32,11 @@ COPY . .
 
 # Create data directories
 RUN mkdir -p /data/db /data/downloads /data/transcripts /data/models /public/feeds /public/audio /data/models/piper
+
+# Run as an ordinary user. 1000 is the owner of the mounted /data on the usual single-user host;
+# a /data owned by someone else needs `user:` in compose, or a chown of the folder.
+RUN useradd --uid 1000 --create-home app && chown -R app:app /data /public
+USER app
 
 # Expose port
 EXPOSE 8000

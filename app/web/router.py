@@ -502,7 +502,8 @@ async def login(request: Request, username: str = Form(...), password: str = For
     # the response time for "no such user" and "wrong password" match - a
     # short-circuit on a missing user_row is a timing side-channel that lets
     # an attacker enumerate valid usernames.
-    _DUMMY_HASH = "$2b$12$C6UzMDM.H6dfI/f/IKcEeO0uwFf/CBaTfF1MDlp0HmnMjE0K9zGpO"
+    # Not a credential: it belongs to no account.
+    _DUMMY_HASH = "$2b$12$C6UzMDM.H6dfI/f/IKcEeO0uwFf/CBaTfF1MDlp0HmnMjE0K9zGpO"  # nosemgrep: generic.secrets.security.detected-bcrypt-hash.detected-bcrypt-hash
     password_ok = verify_password(password, user_row['password_hash'] if user_row else _DUMMY_HASH)
 
     if not user_row or not password_ok:
