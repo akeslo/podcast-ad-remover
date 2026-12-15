@@ -1,8 +1,8 @@
-fastapi>=0.109.0
+fastapi>=0.109.1
 uvicorn[standard]>=0.27.0
 httpx>=0.26.0
-jinja2>=3.1.0
-python-multipart>=0.0.9
+jinja2>=3.1.6
+python-multipart>=0.0.31
 faster-whisper>=0.10.0
 google-genai>=0.2.0
 openai>=1.10.0
@@ -13,7 +13,7 @@ aiofiles>=23.2.0
 
 piper-tts==1.2.0; sys_platform == "linux"
 bcrypt
-cryptography
+cryptography>=51.0.1
 itsdangerous
 yt-dlp[default]>=2026.8.19
 deno>=2.3
