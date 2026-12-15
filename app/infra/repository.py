@@ -324,7 +324,8 @@ class EpisodeRepository:
                 where += " AND status = ?"
                 params.append(condition_status)
 
-            cursor = conn.execute(
+            # `updates` and `where` hold only the literals above; values are bound.
+            cursor = conn.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
                 f"UPDATE episodes SET {', '.join(updates)} WHERE {where}",
                 tuple(params)
             )
@@ -350,8 +351,9 @@ class EpisodeRepository:
                 
             params.append(id)
             
+            # `updates` holds only the literals above; values are bound.
             sql = f"UPDATE episodes SET {', '.join(updates)} WHERE id = ?"
-            conn.execute(sql, params)
+            conn.execute(sql, params)  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             conn.commit()
 
     def update_description(self, id: int, description: str):

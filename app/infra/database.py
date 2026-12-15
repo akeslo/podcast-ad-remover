@@ -346,7 +346,8 @@ Transcript Context: {transcript_context}""",))
                      ("hermes_model", "omlx_model")):
         if old in existing_cols and new not in existing_cols:
             try:
-                cursor.execute(f"ALTER TABLE app_settings RENAME COLUMN {old} TO {new}")
+                # Both names come from the literal tuple above.
+                cursor.execute(f"ALTER TABLE app_settings RENAME COLUMN {old} TO {new}")  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             except sqlite3.OperationalError:
                 pass  # SQLite older than 3.25; the new column is added empty below
 
@@ -391,10 +392,11 @@ Transcript Context: {transcript_context}""",))
             continue
         # Unconditional: no WHERE, no "only if non-empty". Cheap, and it
         # cannot be fooled by a value this code failed to anticipate.
-        cursor.execute(f"UPDATE app_settings SET {legacy_col} = NULL")
+        # `legacy_col` is one of the two literals in the loop.
+        cursor.execute(f"UPDATE app_settings SET {legacy_col} = NULL")  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         if sqlite3.sqlite_version_info >= (3, 35, 0):
             try:
-                cursor.execute(
+                cursor.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
                     f"ALTER TABLE app_settings DROP COLUMN {legacy_col}"
                 )
             except sqlite3.OperationalError:
@@ -430,7 +432,8 @@ Transcript Context: {transcript_context}""",))
                     updates[col] = enc
         if updates:
             assignments = ", ".join(f"{c} = ?" for c in updates)
-            cursor.execute(
+            # Column names come from the SECRET_* constants; values are bound.
+            cursor.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
                 f"UPDATE app_settings SET {assignments} WHERE id = ?",
                 (*updates.values(), row["id"]),
             )
