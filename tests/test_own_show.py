@@ -14,6 +14,7 @@ from app.infra.database import get_db_connection, init_db
 
 SAME_ORIGIN = {"Origin": "http://testserver"}
 FIXTURES = Path(__file__).parent / "fixtures"
+COVER_URL = "https://pods.example/audio/markets-briefing/cover.png"
 ITUNES = "{http://www.itunes.com/dtds/podcast-1.0.dtd}"
 
 
@@ -98,7 +99,7 @@ def test_ensure_own_show_is_idempotent(data):
     assert (first.title, first.slug, first.source_type) == ("Markets Briefing", "markets-briefing", "own")
     assert first.retention_limit == 75
     assert first.in_unified is False
-    assert first.image_url == "https://pods.example/static/markets-briefing.png"
+    assert first.image_url == COVER_URL
     with get_db_connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM subscriptions").fetchone()[0] == 1
 
@@ -227,7 +228,7 @@ def test_own_feed_title_has_no_ad_free(data):
     assert channel.find("title").text == "Markets Briefing"
     assert "ad-free" not in Path(path).read_text().lower()
     assert "own://" not in channel.find("link").text
-    assert channel.find(f"{ITUNES}image").get("href").endswith("/static/markets-briefing.png")
+    assert channel.find(f"{ITUNES}image").get("href") == COVER_URL
     # A podcast app must get the notes as HTML, not as visible tags.
     assert channel.find("item/description").text == "<p>Notes</p>"
 

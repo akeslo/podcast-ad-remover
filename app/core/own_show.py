@@ -11,8 +11,11 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
+import sys
 import threading
+import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -31,6 +34,8 @@ OWN_FEED_URL = OWN_URL_SCHEME + "markets-briefing"
 OWN_SLUG = "markets-briefing"
 OWN_TITLE = "Markets Briefing"
 OWN_DESCRIPTION = "What moved the markets and what is coming up."
+COVER_NAME = "cover.png"
+COVER_SOURCE = os.path.join(os.path.dirname(__file__), "..", "web", "static", f"{OWN_SLUG}.png")
 OWN_RETENTION_LIMIT = 75  # about 30 days at 17 episodes a week
 # The spare voice, whatever voice the rest of the app is set to.
 OWN_PIPER_MODEL = "en_US-amy-medium.onnx"
@@ -48,16 +53,26 @@ def ensure_own_show() -> Subscription:
     """Return our show, creating it on first use.
 
     An existing row is returned as it is, so a later change such as joining
-    the main feed (`in_unified = 1`) survives the next episode.
+    the main feed (`in_unified = 1`) survives the next episode. Only the cover
+    address is kept up to date.
     """
     from app.core.rss_gen import RSSGenerator
+
+    _place_cover()
+    # Under /audio/, not /static/: the public address asks for a site login on
+    # everything except feeds and audio, and podcast apps cannot log in.
+    image_url = f"{RSSGenerator()._get_base_url()}/audio/{OWN_SLUG}/{COVER_NAME}"
 
     repo = SubscriptionRepository()
     sub = repo.get_by_url(OWN_FEED_URL)
     if sub:
+        if sub.image_url != image_url:
+            with get_db_connection() as conn:
+                conn.execute("UPDATE subscriptions SET image_url = ? WHERE id = ?", (image_url, sub.id))
+                conn.commit()
+            sub.image_url = image_url
         return sub
 
-    image_url = f"{RSSGenerator()._get_base_url()}/static/{OWN_SLUG}.png"
     with get_db_connection() as conn:
         # OR IGNORE: two first uploads at once both end up with the one row.
         conn.execute(
@@ -75,6 +90,17 @@ def ensure_own_show() -> Subscription:
     if not sub:
         raise RuntimeError(f"another subscription already uses the name {OWN_SLUG}")
     return sub
+
+
+def _place_cover() -> None:
+    """Put the shipped cover next to the audio if it is not there."""
+    target = os.path.join(settings.PODCASTS_DIR, OWN_SLUG, COVER_NAME)
+    if os.path.exists(target):
+        return
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    tmp = os.path.join(incoming_dir(), f"{uuid.uuid4().hex}.png")
+    shutil.copyfile(COVER_SOURCE, tmp)
+    os.replace(tmp, target)
 
 
 def is_own_url(url: str) -> bool:
@@ -301,6 +327,12 @@ def recover_uploads() -> None:
         _remove(os.path.join(folder, name))
 
 
+def on_startup() -> None:
+    recover_uploads()
+    if SubscriptionRepository().get_by_url(OWN_FEED_URL):
+        ensure_own_show()
+
+
 def upload_status(guid: str) -> dict | None:
     """The latest upload of this episode, or None if there never was one."""
     with get_db_connection() as conn:
@@ -399,3 +431,51 @@ def _publish(guid, title, pub_date, notes, audio_path, seconds, upload_id) -> No
         path = os.path.join(folder, name)
         if path not in keep:
             _remove(path)
+
+
+# --- Deleting by hand -------------------------------------------------------
+
+def delete_own_episode(guid: str) -> None:
+    """Remove an episode completely: row, files, upload history, both feeds.
+
+    The site's delete button keeps the row, marked as ignored. Raises
+    ValueError, with nothing changed, if it is not ours or is still saving.
+    """
+    from app.core.rss_gen import RSSGenerator
+
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT e.id, s.id AS show_id FROM episodes e JOIN subscriptions s ON s.id = e.subscription_id "
+            "WHERE s.feed_url = ? AND e.guid = ?", (OWN_FEED_URL, guid)).fetchone()
+        if not row:
+            raise ValueError(f"{guid!r} is not an episode of our show")
+        if conn.execute("SELECT 1 FROM own_uploads WHERE guid = ? AND state = 'saving'", (guid,)).fetchone():
+            raise ValueError(f"{guid} is still being saved, try again in a moment")
+        conn.execute("DELETE FROM episodes WHERE id = ?", (row["id"],))
+        conn.execute("DELETE FROM own_uploads WHERE guid = ?", (guid,))
+        conn.commit()
+
+    feeds = RSSGenerator()
+    feeds.generate_feed(row["show_id"])
+    feeds.generate_unified_feed()
+    # Last, so the feeds never point at audio that is already gone.
+    folder = settings.get_episode_dir(OWN_SLUG, guid)
+    if os.path.isdir(folder):
+        shutil.rmtree(folder)
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2 or argv[0] != "delete":
+        print("usage: python -m app.core.own_show delete <guid>", file=sys.stderr)
+        return 2
+    try:
+        delete_own_episode(argv[1])
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 1
+    print(f"Deleted {argv[1]}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

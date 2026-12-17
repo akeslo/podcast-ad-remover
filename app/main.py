@@ -117,10 +117,10 @@ async def lifespan(app: FastAPI):
     init_db()
     logger.info(f"Database initialized at {settings.DB_PATH}")
     try:
-        from app.core.own_show import recover_uploads
-        recover_uploads()
+        from app.core.own_show import on_startup
+        on_startup()
     except Exception as e:
-        logger.error(f"Could not tidy interrupted own-episode uploads: {e}")
+        logger.error(f"Could not prepare our own show: {e}")
     import os
     if os.path.exists(settings.DB_PATH):
         size = os.path.getsize(settings.DB_PATH)

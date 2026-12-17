@@ -99,6 +99,8 @@ async def serve_audio(path: str, request: Request):
         media_type = "audio/ogg"
     elif file_path.suffix.lower() == ".wav":
         media_type = "audio/wav"
+    elif file_path.suffix.lower() == ".png":
+        media_type = "image/png"  # the cover of our own show
     
     # Use FileResponse which handles Range requests automatically. Explicit
     # inline disposition - see video_routes.py's serve_video for why.

@@ -2175,15 +2175,23 @@ def _presented_feed_credential(request: Request):
 
 
 def _inject_enclosure_credential(xml_content: str, credential: str) -> str:
-    """Append ?auth=<credential> to every enclosure URL in the feed."""
+    """Append ?auth=<credential> to every enclosure URL in the feed, and to
+    cover images we serve ourselves under /audio/.
+
+    Other shows' covers live on other people's servers. The credential must
+    never be added to those, hence the match on our full base URL.
+    """
     import re
+    from app.core.rss_gen import RSSGenerator
 
     def inject(match):
         url = match.group(2)
         separator = "&" if "?" in url else "?"
         return f'{match.group(1)}{url}{separator}auth={credential}'
 
-    return re.sub(r'(enclosure\s+url=")(https?://[^"]+)', inject, xml_content)
+    xml_content = re.sub(r'(enclosure\s+url=")(https?://[^"]+)', inject, xml_content)
+    own_images = re.escape(RSSGenerator()._get_base_url() + "/audio/")
+    return re.sub(rf'(<itunes:image href=")({own_images}[^"]+)', inject, xml_content)
 
 
 @router.get("/feeds/{slug}.xml")
