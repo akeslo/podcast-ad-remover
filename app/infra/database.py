@@ -334,7 +334,10 @@ Transcript Context: {transcript_context}""",))
         # YouTube support columns
         "ALTER TABLE episodes ADD COLUMN video_id TEXT",
         "ALTER TABLE episodes ADD COLUMN is_video BOOLEAN DEFAULT 0",
-        "ALTER TABLE episodes ADD COLUMN thumbnail_url TEXT"
+        "ALTER TABLE episodes ADD COLUMN thumbnail_url TEXT",
+
+        # 0 keeps a show out of the unified feed
+        "ALTER TABLE subscriptions ADD COLUMN in_unified BOOLEAN DEFAULT 1"
     ]
 
     # The oMLX provider settings used to live in columns named after the old assistant.

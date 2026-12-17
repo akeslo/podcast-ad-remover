@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>News &amp; Views (Ad-Free)</title><description>Ad-free version of News &amp; Views
+
+About &lt;b&gt;news&lt;/b&gt;</description><link>https://a.example/feed?x=1&amp;y=2</link><itunes:image href="https://a.example/i.png" /><item><title>Summed up</title><guid>g3</guid><pubDate>Sat, 12 Dec 2026 10:00:00 -0000</pubDate><itunes:duration>5</itunes:duration><enclosure url="https://pods.example/audio/news-views/g3/processed.mp3" type="audio/mpeg" length="7" /><description><![CDATA[This episode includes “quotes”]]></description></item><item><title>Second</title><guid>g2</guid><pubDate>Fri, 11 Dec 2026 10:00:00 -0000</pubDate><enclosure url="https://pods.example/audio/news-views/g2/processed.mp3" type="audio/mpeg" /><description><![CDATA[Original: https://a.example/g2
+
+Processed by Podcast Ad Remover.]]></description></item><item><title>First &amp;amp; &lt;one&gt;</title><guid>g/1 a</guid><pubDate>Thu, 10 Dec 2026 10:00:00 -0000</pubDate><itunes:duration>61</itunes:duration><enclosure url="https://pods.example/audio/news-views/g_1_a/processed.mp3" type="audio/mpeg" length="1000" /><description><![CDATA[bad ]] &gt; end &amp; &lt;b&gt;x&lt;/b&gt;]]></description></item></channel></rss>

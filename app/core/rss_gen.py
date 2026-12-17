@@ -30,6 +30,20 @@ def _cdata(text: str) -> str:
     safe = safe.replace("]]>", "]] >")
     return f"<![CDATA[{safe}]]>"
 
+
+def _set_description(item: Element, description: str, is_own: bool) -> None:
+    """Write an item's show notes.
+
+    Our own notes are clean HTML already, so they are only escaped once, by
+    the XML writer. Un-escaping them first, as outside notes need, would turn
+    text like "&lt;b&gt;" back into tags.
+    """
+    element = SubElement(item, 'description')
+    # Use CDATA for HTML support and to prevent double-escaping
+    # We unescape first in case the source was already escaped in the DB
+    element.text = description if is_own else _cdata(html.unescape(description))
+
+
 class RSSGenerator:
     def __init__(self):
         self.sub_repo = SubscriptionRepository()
@@ -70,18 +84,22 @@ class RSSGenerator:
         # Get base URL from settings
         base_url = self._get_base_url()
 
+        is_own = getattr(sub, "source_type", None) == 'own'
+
         # Get processed episodes
         episodes = self.ep_repo.get_processed_by_subscription(subscription_id)
             
         rss = Element('rss', version='2.0', **{'xmlns:itunes': 'http://www.itunes.com/dtds/podcast-1.0.dtd'})
         channel = SubElement(rss, 'channel')
         
-        SubElement(channel, 'title').text = f"{sub.title} (Ad-Free)"
+        SubElement(channel, 'title').text = sub.title if is_own else f"{sub.title} (Ad-Free)"
         
         # Build description with latest episode info
         # Build description
         description = f"Ad-free version of {sub.title}"
-        if sub.description:
+        if is_own:
+            description = sub.description or sub.title
+        elif sub.description:
             description += f"\n\n{sub.description}"
         elif episodes:
             # Fallback if no description: show latest episode
@@ -89,7 +107,7 @@ class RSSGenerator:
             description += f"\n\nLatest: {latest['title']}"
         
         SubElement(channel, 'description').text = description
-        SubElement(channel, 'link').text = sub.feed_url
+        SubElement(channel, 'link').text = base_url if is_own else sub.feed_url
         
         # Image
         if sub.image_url:
@@ -147,16 +165,12 @@ class RSSGenerator:
             
             # Prioritize AI summary for description if available
             description = ep['ai_summary'] if ep.get('ai_summary') else ep['description']
-            if not description:
+            if not description and is_own:
+                description = ""
+            elif not description:
                 description = f"Original: {ep['original_url']}\n\nProcessed by Podcast Ad Remover."
             
-            # Use CDATA for HTML support and to prevent double-escaping
-            # We unescape first in case the source was already escaped in the DB
-            clean_description = html.unescape(description)
-            desc_element = SubElement(item, 'description')
-            desc_element.text = _cdata(clean_description)
-
-
+            _set_description(item, description, is_own)
 
         # Save to file - use basic tostring to avoid minidom.toprettyxml() URL corruption bug
         # minidom.toprettyxml() has a bug that corrupts URLs like "http://192" into "O2"
@@ -183,10 +197,11 @@ class RSSGenerator:
         from app.infra.database import get_db_connection
         with get_db_connection() as conn:
             episodes = conn.execute("""
-                SELECT e.*, s.title as podcast_title, s.slug as podcast_slug, s.image_url as podcast_image 
+                SELECT e.*, s.title as podcast_title, s.slug as podcast_slug, s.image_url as podcast_image, s.source_type as podcast_source_type
                 FROM episodes e 
                 JOIN subscriptions s ON e.subscription_id = s.id 
                 WHERE e.status = 'completed' 
+                AND COALESCE(s.in_unified, 1) = 1
                 ORDER BY e.pub_date DESC
             """).fetchall()
 
@@ -259,10 +274,7 @@ class RSSGenerator:
                 itunes_ep_image = SubElement(item, 'itunes:image')
                 itunes_ep_image.set('href', ep['podcast_image'])
 
-            # Use CDATA for HTML support and to prevent double-escaping
-            clean_description = html.unescape(description)
-            desc_element = SubElement(item, 'description')
-            desc_element.text = _cdata(clean_description)
+            _set_description(item, description, ep.get('podcast_source_type') == 'own')
 
         # Save to file - use basic tostring to avoid minidom.toprettyxml() URL corruption bug
         # minidom.toprettyxml() has a bug that corrupts URLs like "http://192" into "O2"

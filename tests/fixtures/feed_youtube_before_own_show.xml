@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>Clips (Ad-Free)</title><description>Ad-free version of Clips
+
+Latest: Video</description><link>https://youtube.example/c</link><item><title>Video</title><guid>v1</guid><pubDate>Fri, 11 Dec 2026 12:00:00 -0000</pubDate><itunes:duration>90</itunes:duration><enclosure url="https://pods.example/video/clips/v1/processed.mp4" type="video/mp4" length="5000" /><description><![CDATA[line
+line]]></description></item></channel></rss>

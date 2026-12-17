@@ -296,6 +296,20 @@ def require_user_action(request: Request) -> None:
     require_same_origin(request)
 
 
+def refuse_own_subscription(subscription_id: int) -> None:
+    """409 for an action that makes no sense on the show we publish ourselves."""
+    from app.core.own_show import is_own_subscription
+    if is_own_subscription(subscription_id):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This is our own show")
+
+
+def refuse_own_episode(episode_id: int) -> None:
+    """409 for processing an episode that already arrived finished."""
+    from app.core.own_show import is_own_episode
+    if is_own_episode(episode_id):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This episode is our own")
+
+
 # --- One-time "your feed URLs changed" upgrade notice ---------------------
 #
 # Feed URLs used to be base64(username:account_password). They are now
@@ -1108,6 +1122,7 @@ async def cancel_episode(episode_id: int):
 
 @router.post("/admin/queue/retry/{episode_id}", dependencies=[Depends(require_admin_action)])
 async def retry_episode(episode_id: int):
+    refuse_own_episode(episode_id)
     # Check if already processing?
     status = ep_repo.get_status(episode_id)
     if status == 'processing':
@@ -1149,8 +1164,9 @@ async def retry_all_queue(request: Request, background_tasks: BackgroundTasks):
             UPDATE episodes
                SET status = 'pending',
                    next_retry_at = NULL
-             WHERE status IN ('pending', 'rate_limited')
-                OR (status = 'failed' AND next_retry_at IS NOT NULL)
+             WHERE (status IN ('pending', 'rate_limited')
+                OR (status = 'failed' AND next_retry_at IS NOT NULL))
+               AND subscription_id NOT IN (SELECT id FROM subscriptions WHERE source_type = 'own')
             """
         )
         conn.commit()
@@ -1174,6 +1190,7 @@ async def retry_all_queue(request: Request, background_tasks: BackgroundTasks):
 
 @router.post("/api/episodes/{episode_id}/reprocess", dependencies=[Depends(require_user_action)])
 async def api_reprocess_episode(episode_id: int, skip_transcription: bool = False):
+    refuse_own_episode(episode_id)
     import json
     logger.info(f"Reprocess request for {episode_id} with skip_transcription={skip_transcription}")
     
@@ -1204,6 +1221,7 @@ async def api_ignore_episode(episode_id: int):
 
 @router.post("/episodes/{episode_id}/download", dependencies=[Depends(require_user_action)])
 async def manual_download_episode(episode_id: int, request: Request):
+    refuse_own_episode(episode_id)
     # Update DB to pending
     from app.infra.database import get_db_connection
     with get_db_connection() as conn:
@@ -1779,6 +1797,10 @@ async def update_global_subscription_settings(
 @router.post("/add", response_class=HTMLResponse, dependencies=[Depends(require_user_action)])
 async def add_subscription(request: Request, background_tasks: BackgroundTasks, feed_url: str = Form(...), initial_count: int = Form(1)):
     try:
+        from app.core.own_show import is_own_url
+        if is_own_url(feed_url):
+            return _render_index(request, error="Not an outside feed")
+
         # Auto-detect YouTube URLs
         source_type = "rss"
         if 'youtube.com' in feed_url or 'youtu.be' in feed_url:
@@ -1969,6 +1991,8 @@ async def update_settings(
     manual_retention_days: int = Form(14),
     retention_limit: int = Form(1)
 ):
+    # The form would also replace its retention of 75 episodes.
+    refuse_own_subscription(id)
     sub_repo.update_settings(
         id, 
         remove_ads, 

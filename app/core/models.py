@@ -18,6 +18,7 @@ class Subscription(SubscriptionBase):
     created_at: datetime
     last_checked_at: Optional[datetime] = None
     source_type: str = "rss"
+    in_unified: bool = True
 
     # Granular Ad Removal Settings
     remove_ads: bool = True

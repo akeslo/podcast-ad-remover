@@ -3,6 +3,7 @@ from typing import List, Optional
 from app.core.models import Subscription, SubscriptionCreate
 from app.infra.repository import SubscriptionRepository, EpisodeRepository
 from app.core.feed import FeedManager
+from app.core.own_show import is_own_url
 from app.core.processor import Processor
 from app.core.search import PodcastSearcher
 from pydantic import BaseModel
@@ -23,7 +24,12 @@ logger = logging.getLogger(__name__)
 # no-op and the same-origin check is the entire boundary - it stops drive-by
 # cross-site posts and blind scripted loops (curl sends no Origin) and nothing
 # else. The remaining boundary there is the IP allowlist in `auth_middleware`.
-from app.web.router import require_admin_action, require_user_action
+from app.web.router import (
+    refuse_own_episode,
+    refuse_own_subscription,
+    require_admin_action,
+    require_user_action,
+)
 
 
 router = APIRouter()
@@ -41,6 +47,9 @@ async def list_subscriptions():
 async def create_subscription(sub: SubscriptionCreate, initial_count: int = 5):
     if not (0 <= initial_count <= 100):
         raise HTTPException(status_code=400, detail="initial_count must be between 0 and 100")
+
+    if is_own_url(sub.feed_url):
+        raise HTTPException(status_code=400, detail="Not an outside feed")
 
     existing = repo.get_by_url(sub.feed_url)
     if existing:
@@ -119,6 +128,7 @@ async def delete_episode(id: int):
 @router.post("/subscriptions/{id}/check", dependencies=[Depends(require_user_action)])
 async def check_subscription_updates(id: int, background_tasks: BackgroundTasks):
     """Trigger a check for new episodes."""
+    refuse_own_subscription(id)
     # We allow running check_feeds in background task because it's I/O bound (network)
     # and doesn't use heavy CPU. The background loop will then pick up any new pending episodes.
     proc = get_processor()
@@ -128,6 +138,7 @@ async def check_subscription_updates(id: int, background_tasks: BackgroundTasks)
 @router.post("/episodes/{id}/process", dependencies=[Depends(require_user_action)])
 async def process_episode(id: int, skip_transcription: bool = False):
     """Manually trigger processing for an episode."""
+    refuse_own_episode(id)
     ep_repo = EpisodeRepository()
     
     import json

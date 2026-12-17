@@ -103,12 +103,14 @@ class EpisodeRepository:
 
     def get_pending(self) -> List[dict]:
         with get_db_connection() as conn:
-            # Get pending episodes OR failed/rate_limited episodes that are due for retry
+            # Get pending episodes OR failed/rate_limited episodes that are due for retry.
+            # Our own show is never processed: it has no outside audio to download.
             rows = conn.execute("""
                 SELECT * FROM episodes 
-                WHERE status = 'pending' 
+                WHERE (status = 'pending' 
                 OR (status = 'failed' AND next_retry_at IS NOT NULL AND next_retry_at <= CURRENT_TIMESTAMP)
-                OR (status = 'rate_limited' AND next_retry_at IS NOT NULL AND next_retry_at <= CURRENT_TIMESTAMP)
+                OR (status = 'rate_limited' AND next_retry_at IS NOT NULL AND next_retry_at <= CURRENT_TIMESTAMP))
+                AND subscription_id NOT IN (SELECT id FROM subscriptions WHERE source_type = 'own')
             """).fetchall()
             return [dict(row) for row in rows]
             
@@ -247,6 +249,7 @@ class EpisodeRepository:
                     -- makes the grace window mean "7 days since it failed".
                     processed_at = COALESCE(processed_at, CURRENT_TIMESTAMP)
                 WHERE status = 'processing'
+                  AND subscription_id NOT IN (SELECT id FROM subscriptions WHERE source_type = 'own')
             """)
             conn.commit()
 

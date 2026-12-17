@@ -14,6 +14,7 @@ from app.core.ai_services import Transcriber, AdDetector, RateLimitError
 from app.core.audio import AudioProcessor
 from app.core.rss_gen import RSSGenerator
 from app.core.feed import FeedManager
+from app.core.own_show import OWN_SOURCE_TYPE, is_own_episode
 from app.core.youtube_feed import YouTubeFeedManager, MEMBERS_ONLY_REASON, is_members_only_error
 from app.core.video import VideoProcessor
 from app.core.sponsorblock import SponsorBlockClient
@@ -57,6 +58,8 @@ class Processor:
             subs = self.sub_repo.get_all()
             
         for sub in subs:
+            if sub.source_type == OWN_SOURCE_TYPE:
+                continue  # no outside feed to check
             try:
                 # Use subscription limit if set, else default.
                 # Limit of 0 is valid (means skip initial downloads)
@@ -117,6 +120,9 @@ class Processor:
 
     async def process_episode(self, episode_id: int):
         """Force process a specific episode."""
+        if is_own_episode(episode_id):
+            logger.warning(f"Episode {episode_id} is our own, nothing to process")
+            return
         self.ep_repo.update_status(episode_id, "pending") # Reset to pending
         await self.process_queue() # Trigger queue processing
 
@@ -161,6 +167,9 @@ class Processor:
         ep = self.ep_repo.get_by_id(episode_id)
         if not ep:
             logger.error(f"Cannot version episode {episode_id}: Not found")
+            return False
+        if is_own_episode(episode_id):
+            logger.warning(f"Episode {episode_id} is our own, it keeps its id")
             return False
             
         sub = self.sub_repo.get_by_id(ep.subscription_id)
