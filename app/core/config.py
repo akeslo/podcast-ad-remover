@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     # once set, exactly as the AI provider keys do.
     PODCAST_INDEX_API_KEY: str | None = Field(None, description="Podcast Index API key")
     PODCAST_INDEX_API_SECRET: str | None = Field(None, description="Podcast Index API secret")
+    # Bearer key for POST /api/own-episodes, the route our dashboard uses to
+    # publish finished episodes. Unset means the route answers 503.
+    OWN_EPISODE_KEY: str | None = Field(None, description="Bearer key for uploading our own episodes")
     LOG_LEVEL: str = "INFO"
     # Never a constant: a hardcoded default is a public secret (it's in this
     # repo's source), so anyone could forge a session cookie against it.

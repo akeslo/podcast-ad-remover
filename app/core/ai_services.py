@@ -1275,9 +1275,10 @@ class AdDetector:
             logger.error(f"TTS Validation Error: {e}")
             raise e
 
-    async def generate_audio(self, text: str, output_path: str):
+    async def generate_audio(self, text: str, output_path: str, model: str | None = None):
         """
         Generate TTS audio using local system TTS (offline).
+        `model` pins one Piper voice; without it the configured voice speaks.
         Uses app/core/tts_worker.py in a separate process to avoid stability issues.
         """
         try:
@@ -1299,6 +1300,8 @@ class AdDetector:
                         piper_model_file = row['piper_model']
             except Exception as e:
                 logger.warning(f"Failed to fetch piper setting, using default: {e}")
+            if model:
+                piper_model_file = model
             
             # Ensure model exists
             await self._ensure_piper_model(piper_model_file)

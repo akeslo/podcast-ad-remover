@@ -167,6 +167,10 @@ PUBLIC_WRITE_ROUTES = {
     # account and no session. Its only effect is to queue a request an admin
     # must then approve.
     ("POST", "/submit-access-request"),
+    # Called by the dashboard, not a browser, so there is no Origin to check.
+    # It has its own bearer key and answers 404 to anything but the home
+    # address. tests/test_own_episodes.py covers both.
+    ("POST", "/api/own-episodes"),
 }
 
 

@@ -39,6 +39,22 @@ def generate_feed_token() -> str:
     """
     return secrets.token_urlsafe(32)
 
+#: The only address the own-episode upload answers on.
+HOME_HOST = "pods.akeslo.home"
+
+
+def is_home_request(request) -> bool:
+    """True when a request came through the home address, not the public one.
+
+    Cloudflare adds CF-Connecting-IP to everything it forwards. The Host check
+    covers the rest. X-Forwarded-Host is ignored: any caller can set it.
+    """
+    if "cf-connecting-ip" in request.headers:
+        return False
+    hosts = request.headers.getlist("host")
+    return len(hosts) == 1 and hosts[0].lower().split(":")[0] == HOME_HOST
+
+
 def get_client_ip(request, trust_proxy_headers: bool = False) -> str:
     """Extract client IP from request, considering proxies.
 

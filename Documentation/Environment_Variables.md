@@ -24,6 +24,7 @@ The application requires at least one API key to function (Gemini, OpenAI, Anthr
 | `WHISPER_MODEL` | Whisper model size | `base` |
 | `HOST` | Host to bind to | `0.0.0.0` |
 | `PORT` | Port to bind to | `8000` |
+| `OWN_EPISODE_KEY` | Bearer key for `POST /api/own-episodes`, which publishes our own episodes. Home address only. Unset turns it off | (unset) |
 | `BASE_URL` | Last-resort fallback for RSS feed URLs | `http://localhost:8000` |
 
 ## Public Application URL (stored setting, not an environment variable)

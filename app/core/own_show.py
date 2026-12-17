@@ -5,9 +5,25 @@ from. This one has no outside feed: its finished episodes are handed to us, so
 the feed check, the ad removal and every retry or recovery path skip it
 (`source_type = 'own'`).
 """
+import asyncio
+import html
+import json
+import logging
+import os
+import re
+import subprocess
+import threading
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+from urllib.parse import urlsplit
+
+from app.core.config import settings
 from app.core.models import Subscription
 from app.infra.database import get_db_connection
 from app.infra.repository import SubscriptionRepository
+
+logger = logging.getLogger(__name__)
 
 OWN_SOURCE_TYPE = "own"
 OWN_URL_SCHEME = "own://"
@@ -16,6 +32,16 @@ OWN_SLUG = "markets-briefing"
 OWN_TITLE = "Markets Briefing"
 OWN_DESCRIPTION = "What moved the markets and what is coming up."
 OWN_RETENTION_LIMIT = 75  # about 30 days at 17 episodes a week
+# The spare voice, whatever voice the rest of the app is set to.
+OWN_PIPER_MODEL = "en_US-amy-medium.onnx"
+PIPER_TIMEOUT_SECONDS = 15 * 60
+
+_save_lock = threading.Lock()   # one episode is published at a time
+_voice_lock = threading.Lock()  # one Piper run at a time
+
+
+class BadUpload(Exception):
+    """The audio we were given cannot be published."""
 
 
 def ensure_own_show() -> Subscription:
@@ -70,3 +96,306 @@ def is_own_episode(episode_id: int) -> bool:
             "WHERE e.id = ? AND s.source_type = ?",
             (episode_id, OWN_SOURCE_TYPE),
         ).fetchone() is not None
+
+
+# --- Show notes -------------------------------------------------------------
+
+# Characters XML 1.0 cannot carry. One of them breaks the whole feed.
+_NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def clean_text(text: str) -> str:
+    """Plain text that is safe inside a feed."""
+    text = _NOT_XML.sub("", text or "")
+    # The feed writer turns these two back into real CDATA markers. A space
+    # splits them; removing them could join the rest into a new one.
+    return text.replace("<![CDATA[", "<! [CDATA[").replace("]]>", "]] >").strip()
+
+
+class _NotesCleaner(HTMLParser):
+    """Keep p, br, ul, li and https links. Everything else becomes text."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out = []
+        self.open = []
+        self.hidden = None  # inside <script> or <style>
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self.hidden = tag
+        elif tag == "br":
+            self.out.append("<br>")
+        elif tag == "a":
+            href = dict(attrs).get("href") or ""
+            if _is_https(href):
+                self._close("a")
+                self.out.append(f'<a href="{html.escape(href)}">')
+                self.open.append("a")
+        elif tag in ("p", "ul", "li"):
+            if tag == "p" or (tag == "li" and "ul" not in self.open[self._last("li"):]):
+                self._close(tag)
+            self.out.append(f"<{tag}>")
+            self.open.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag == self.hidden:
+            self.hidden = None
+        else:
+            self._close(tag)
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.out.append(html.escape(data))
+
+    def _last(self, tag):
+        """Position of the innermost open `tag`, or the end of the list."""
+        return len(self.open) - 1 - self.open[::-1].index(tag) if tag in self.open else len(self.open)
+
+    def _close(self, tag):
+        while tag in self.open:
+            last = self.open.pop()
+            self.out.append(f"</{last}>")
+            if last == tag:
+                return
+
+    def result(self):
+        self.close()
+        while self.open:
+            self.out.append(f"</{self.open.pop()}>")
+        return "".join(self.out).strip()
+
+
+def _is_https(href: str) -> bool:
+    if re.search(r"\s", href):
+        return False
+    try:
+        parts = urlsplit(href)
+        return parts.scheme == "https" and bool(parts.hostname)
+    except ValueError:
+        return False
+
+
+def clean_notes(notes: str) -> str:
+    cleaner = _NotesCleaner()
+    cleaner.feed(_NOT_XML.sub("", notes or ""))
+    return cleaner.result()
+
+
+class _NotesToText(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out = []
+        self.link = None  # (href, where its text starts)
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.link = (dict(attrs).get("href"), len(self.out))
+        else:
+            self.out.append({"li": "\n- ", "br": "\n"}.get(tag, "\n\n"))
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.link:
+            href, start = self.link
+            if "".join(self.out[start:]).strip() != href:
+                self.out.append(f" ({href})")
+            self.link = None
+        elif tag in ("p", "ul"):
+            self.out.append("\n\n")
+
+    def handle_data(self, data):
+        self.out.append(re.sub(r"\s+", " ", data))
+
+
+def notes_to_text(notes: str) -> str:
+    """Cleaned notes for apps that show no HTML: "- " bullets, "text (url)" links."""
+    parser = _NotesToText()
+    parser.feed(notes or "")
+    parser.close()
+    lines = (line.strip() for line in "".join(parser.out).split("\n"))
+    return clean_text(re.sub(r"\n{3,}", "\n\n", "\n".join(lines)))
+
+
+# --- Audio ------------------------------------------------------------------
+
+def probe_mp3(path: str) -> float:
+    """Length in seconds. Raises BadUpload for anything that is not an MP3.
+
+    The whitelists keep ffprobe from following a playlist or other container
+    dressed up as an MP3 to files or addresses named inside it.
+    """
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mp3",
+         "-show_entries", "format=duration:stream=codec_name", "-of", "json", path],
+        capture_output=True, text=True, timeout=60,
+    )
+    try:
+        info = json.loads(result.stdout or "{}")
+        seconds = float(info["format"]["duration"])
+        is_mp3 = any(s.get("codec_name") == "mp3" for s in info["streams"])
+    except (KeyError, ValueError):
+        raise BadUpload("not an MP3 file") from None
+    if not is_mp3 or seconds <= 0:
+        raise BadUpload("not an MP3 file")
+    return seconds
+
+
+def wav_to_mp3(wav: str, mp3: str) -> None:
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", wav, "-ac", "1", "-codec:a", "libmp3lame", "-b:a", "64k", mp3],
+        check=True, capture_output=True, timeout=300,
+    )
+
+
+def _speak(script: str, upload_id: int) -> str:
+    """Read the script with Piper. Returns the path of a new MP3."""
+    from app.core.ai_services import AdDetector
+
+    base = os.path.join(incoming_dir(), str(upload_id))
+    wav, mp3 = base + ".wav", base + ".mp3"
+    try:
+        with _voice_lock:
+            asyncio.run(asyncio.wait_for(
+                AdDetector().generate_audio(script, wav, model=OWN_PIPER_MODEL), PIPER_TIMEOUT_SECONDS))
+        wav_to_mp3(wav, mp3)
+    finally:
+        _remove(wav)
+    return mp3
+
+
+# --- Uploads ----------------------------------------------------------------
+
+def incoming_dir() -> str:
+    """Where audio waits until it is checked. Same disk as the episodes."""
+    path = os.path.join(settings.DATA_DIR, "own-incoming")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _remove(path: str | None) -> None:
+    if path and os.path.exists(path):
+        os.remove(path)
+
+
+def begin_upload(guid: str, voice: str) -> int:
+    with get_db_connection() as conn:
+        upload_id = conn.execute(
+            "INSERT INTO own_uploads (guid, voice) VALUES (?, ?)", (guid, voice)).lastrowid
+        conn.commit()
+        return upload_id
+
+
+def _finish_upload(upload_id: int, state: str, seconds: int | None = None) -> None:
+    with get_db_connection() as conn:
+        conn.execute("UPDATE own_uploads SET state = ?, seconds = ? WHERE id = ?", (state, seconds, upload_id))
+        conn.commit()
+
+
+def recover_uploads() -> None:
+    """At startup: whatever was still saving when the app stopped has failed."""
+    with get_db_connection() as conn:
+        conn.execute("UPDATE own_uploads SET state = 'failed' WHERE state = 'saving'")
+        conn.commit()
+    folder = incoming_dir()
+    for name in os.listdir(folder):
+        _remove(os.path.join(folder, name))
+
+
+def upload_status(guid: str) -> dict | None:
+    """The latest upload of this episode, or None if there never was one."""
+    with get_db_connection() as conn:
+        row = conn.execute(
+            "SELECT state, voice, seconds FROM own_uploads WHERE guid = ? ORDER BY id DESC LIMIT 1", (guid,)
+        ).fetchone()
+    if not row:
+        return None
+    return {"guid": guid, **dict(row), "in_feed": _in_feed(guid)}
+
+
+def _in_feed(guid: str) -> bool:
+    """Read from the feed file itself, which is what podcast apps get."""
+    try:
+        root = ET.parse(os.path.join(settings.FEEDS_DIR, f"{OWN_SLUG}.xml")).getroot()
+    except (OSError, ET.ParseError):
+        return False
+    return any(item.findtext("guid") == guid for item in root.iter("item"))
+
+
+def save_own_episode(guid: str, title: str, pub_date: str, notes: str, script: str,
+                     audio_path: str | None, upload_id: int | None = None) -> None:
+    """Check the audio, or make it with Piper, then publish the episode.
+
+    Takes over the file at `audio_path`. Nothing published changes until the
+    new audio has been checked. The outcome is in `upload_status`.
+    """
+    if upload_id is None:
+        upload_id = begin_upload(guid, "upload" if audio_path else "piper")
+    try:
+        if audio_path is None:
+            audio_path = _speak(script, upload_id)
+        seconds = round(probe_mp3(audio_path))
+        with _save_lock:
+            with get_db_connection() as conn:
+                newer = conn.execute(
+                    "SELECT 1 FROM own_uploads WHERE guid = ? AND id > ? AND state = 'ready'",
+                    (guid, upload_id)).fetchone()
+            if newer:
+                raise BadUpload("a newer upload is already published")
+            _publish(guid, title, pub_date, notes, audio_path, seconds, upload_id)
+            _finish_upload(upload_id, "ready", seconds)
+        logger.info(f"Published own episode {guid}")
+    except Exception as e:
+        logger.error(f"Own episode {guid} was not published: {type(e).__name__}: {e}")
+        _finish_upload(upload_id, "failed")
+    finally:
+        _remove(audio_path)
+
+
+def _publish(guid, title, pub_date, notes, audio_path, seconds, upload_id) -> None:
+    from app.core.rss_gen import RSSGenerator
+
+    published = datetime.fromisoformat(pub_date)
+    offset = int(published.utcoffset().total_seconds() // 60)
+    stored_date = published.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+    sub = ensure_own_show()
+    folder = settings.get_episode_dir(sub.slug, guid)
+    os.makedirs(folder, exist_ok=True)
+    # A new name per upload, so nobody downloads half old and half new audio.
+    target = os.path.join(folder, f"{guid}-{upload_id}.mp3")
+    size = os.path.getsize(audio_path)
+    os.replace(audio_path, target)
+    try:
+        with get_db_connection() as conn:
+            old = conn.execute("SELECT local_filename FROM episodes WHERE subscription_id = ? AND guid = ?",
+                               (sub.id, guid)).fetchone()
+            conn.execute(
+                """
+                INSERT INTO episodes
+                    (subscription_id, guid, title, pub_date, pub_offset, original_url, duration,
+                     description, status, progress, processed_at, local_filename, file_size)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', 100, CURRENT_TIMESTAMP, ?, ?)
+                ON CONFLICT(subscription_id, guid) DO UPDATE SET
+                    title = excluded.title, pub_date = excluded.pub_date, pub_offset = excluded.pub_offset,
+                    duration = excluded.duration, description = excluded.description,
+                    status = 'completed', progress = 100, processed_at = CURRENT_TIMESTAMP,
+                    local_filename = excluded.local_filename, file_size = excluded.file_size
+                """,
+                (sub.id, guid, clean_text(title), stored_date, offset, f"{OWN_FEED_URL}/{guid}", seconds,
+                 clean_notes(notes), target, size))
+            conn.commit()
+    except Exception:
+        _remove(target)
+        raise
+
+    feeds = RSSGenerator()
+    feeds.generate_feed(sub.id)
+    feeds.generate_unified_feed()
+
+    # Keep the replaced audio until the next upload: a phone that read the
+    # feed a moment ago still asks for it.
+    keep = {target, old["local_filename"] if old else None}
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
+        if path not in keep:
+            _remove(path)

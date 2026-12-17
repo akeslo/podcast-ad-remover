@@ -243,6 +243,20 @@ Transcript Context: {transcript_context}""",))
     )
     """)
     
+    # One row per upload to our own show. Kept apart from `episodes` so a bad
+    # upload never touches the episode that is already published.
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS own_uploads (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guid TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'saving',
+        voice TEXT NOT NULL,
+        seconds INTEGER,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_own_uploads_guid ON own_uploads(guid, id)")
+
     # Migrations for existing databases
     migrations = [
         "ALTER TABLE episodes ADD COLUMN transcript_path TEXT",
@@ -337,7 +351,11 @@ Transcript Context: {transcript_context}""",))
         "ALTER TABLE episodes ADD COLUMN thumbnail_url TEXT",
 
         # 0 keeps a show out of the unified feed
-        "ALTER TABLE subscriptions ADD COLUMN in_unified BOOLEAN DEFAULT 1"
+        "ALTER TABLE subscriptions ADD COLUMN in_unified BOOLEAN DEFAULT 1",
+
+        # Minutes east of UTC that the publisher gave. pub_date itself is
+        # stored in UTC, because the feeds sort it as text.
+        "ALTER TABLE episodes ADD COLUMN pub_offset INTEGER"
     ]
 
     # The oMLX provider settings used to live in columns named after the old assistant.

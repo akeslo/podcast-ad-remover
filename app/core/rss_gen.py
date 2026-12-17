@@ -1,11 +1,15 @@
+import fcntl
+import functools
 import os
 import logging
-from datetime import datetime
+import uuid
+from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from xml.etree.ElementTree import Element, SubElement, tostring
 from xml.dom import minidom
 import html
 from app.core.config import settings
+from app.core.own_show import notes_to_text
 from app.infra.repository import SubscriptionRepository, EpisodeRepository
 
 logger = logging.getLogger(__name__)
@@ -31,17 +35,66 @@ def _cdata(text: str) -> str:
     return f"<![CDATA[{safe}]]>"
 
 
+def _rss_root(has_own: bool) -> Element:
+    """The <rss> element. Only feeds with our own notes declare `content:`."""
+    namespaces = {'xmlns:itunes': 'http://www.itunes.com/dtds/podcast-1.0.dtd'}
+    if has_own:
+        namespaces['xmlns:content'] = 'http://purl.org/rss/1.0/modules/content/'
+    return Element('rss', version='2.0', **namespaces)
+
+
+def _with_offset(dt: datetime, offset_minutes) -> datetime:
+    """Show a stored UTC time at the offset its publisher used, same instant."""
+    if offset_minutes is None:
+        return dt
+    return dt.replace(tzinfo=timezone.utc).astimezone(timezone(timedelta(minutes=offset_minutes)))
+
+
 def _set_description(item: Element, description: str, is_own: bool) -> None:
     """Write an item's show notes.
 
     Our own notes are clean HTML already, so they are only escaped once, by
     the XML writer. Un-escaping them first, as outside notes need, would turn
-    text like "&lt;b&gt;" back into tags.
+    text like "&lt;b&gt;" back into tags. They go out as HTML and as plain
+    text, for apps that show only one of the two.
     """
     element = SubElement(item, 'description')
+    if is_own:
+        element.text = description
+        SubElement(item, 'content:encoded').text = description
+        SubElement(item, 'itunes:summary').text = notes_to_text(description)
+        return
     # Use CDATA for HTML support and to prevent double-escaping
     # We unescape first in case the source was already escaped in the DB
-    element.text = description if is_own else _cdata(html.unescape(description))
+    element.text = _cdata(html.unescape(description))
+
+
+def _write_atomic(path: str, text: str) -> None:
+    """Replace `path` in one step, so a reader gets the old or the new feed."""
+    tmp = f"{path}.{uuid.uuid4().hex}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def _one_at_a_time(generate):
+    """Let one thread or process build feeds at a time.
+
+    The web app and the background processor both do it. Without this, the one
+    that read the database first could write last and drop a new episode.
+    """
+    @functools.wraps(generate)
+    def locked(*args, **kwargs):
+        with open(os.path.join(settings.FEEDS_DIR, ".lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # released when the file closes
+            return generate(*args, **kwargs)
+    return locked
 
 
 class RSSGenerator:
@@ -76,6 +129,7 @@ class RSSGenerator:
 
         return base_url
 
+    @_one_at_a_time
     def generate_feed(self, subscription_id: int):
         sub = self.sub_repo.get_by_id(subscription_id)
         if not sub:
@@ -89,7 +143,7 @@ class RSSGenerator:
         # Get processed episodes
         episodes = self.ep_repo.get_processed_by_subscription(subscription_id)
             
-        rss = Element('rss', version='2.0', **{'xmlns:itunes': 'http://www.itunes.com/dtds/podcast-1.0.dtd'})
+        rss = _rss_root(is_own)
         channel = SubElement(rss, 'channel')
         
         SubElement(channel, 'title').text = sub.title if is_own else f"{sub.title} (Ad-Free)"
@@ -124,7 +178,7 @@ class RSSGenerator:
             if ep['pub_date']:
                 # Ensure we have a datetime object
                 dt = datetime.fromisoformat(ep['pub_date']) if isinstance(ep['pub_date'], str) else ep['pub_date']
-                SubElement(item, 'pubDate').text = format_datetime(dt)
+                SubElement(item, 'pubDate').text = format_datetime(_with_offset(dt, ep.get('pub_offset')))
             
             # Duration
             if ep['duration']:
@@ -180,11 +234,11 @@ class RSSGenerator:
         
         output_path = os.path.join(settings.FEEDS_DIR, f"{sub.slug}.xml")
         
-        with open(output_path, "w", encoding="utf-8") as f:
-            f.write(xml_str)
+        _write_atomic(output_path, xml_str)
             
         return output_path
 
+    @_one_at_a_time
     def generate_unified_feed(self):
         """Generate a single RSS feed containing all episodes from all subscriptions."""
 
@@ -205,7 +259,7 @@ class RSSGenerator:
                 ORDER BY e.pub_date DESC
             """).fetchall()
 
-        rss = Element('rss', version='2.0', **{'xmlns:itunes': 'http://www.itunes.com/dtds/podcast-1.0.dtd'})
+        rss = _rss_root(any(ep['podcast_source_type'] == 'own' for ep in episodes))
         channel = SubElement(rss, 'channel')
         
         SubElement(channel, 'title').text = "Unified Feed (Ad-Free)"
@@ -226,7 +280,7 @@ class RSSGenerator:
             
             if ep['pub_date']:
                 dt = datetime.fromisoformat(ep['pub_date']) if isinstance(ep['pub_date'], str) else ep['pub_date']
-                SubElement(item, 'pubDate').text = format_datetime(dt)
+                SubElement(item, 'pubDate').text = format_datetime(_with_offset(dt, ep.get('pub_offset')))
             
             if ep['duration']:
                 SubElement(item, 'itunes:duration').text = str(ep['duration'])
@@ -266,7 +320,7 @@ class RSSGenerator:
                 description = ""
             
             # Optionally add podcast name to description as well
-            if ep.get('podcast_title'):
+            if ep.get('podcast_title') and ep.get('podcast_source_type') != 'own':
                 description = f"From: {ep['podcast_title']}\n\n" + description
 
             # Episode Artwork - Use podcast image for each item
@@ -284,7 +338,6 @@ class RSSGenerator:
         
         output_path = os.path.join(settings.FEEDS_DIR, "unified.xml")
         
-        with open(output_path, "w", encoding="utf-8") as f:
-            f.write(xml_str)
+        _write_atomic(output_path, xml_str)
             
         return output_path

@@ -6,7 +6,7 @@ import logging
 from datetime import datetime
 
 from app.infra.database import get_db_connection
-from app.web.auth_utils import get_client_ip, is_ip_allowed, verify_password
+from app.web.auth_utils import get_client_ip, is_home_request, is_ip_allowed, verify_password
 from app.core.models import User
 from app.core.config import settings as app_settings
 
@@ -158,6 +158,12 @@ async def auth_middleware(request: Request, call_next):
     """
     path = request.url.path
 
+    # Uploading our own episodes exists at home only. Refused here, before any
+    # other check and before the body is read, so the public address shows no
+    # trace of these paths whatever the method.
+    if (path == "/api/own-episodes" or path.startswith("/api/own-episodes/")) and not is_home_request(request):
+        return JSONResponse({"detail": "Not Found"}, status_code=status.HTTP_404_NOT_FOUND)
+
     # Check if auth is enabled / whether an IP allowlist is configured. This
     # read happens BEFORE the public-path bypass below, on purpose: the IP
     # allowlist is documented (and must actually behave) as applying to
@@ -195,8 +201,9 @@ async def auth_middleware(request: Request, call_next):
     # administrative route /feed-token/rotate sits one hyphen away from
     # "/feed/" and would be silently made public by a looser prefix such as
     # "/feed". Do not drop the slashes.
-    PUBLIC_PATHS = ("/login", "/request-access", "/submit-access-request")
-    PUBLIC_PREFIXES = ("/static/", "/feeds/", "/feed/", "/audio/", "/video/")
+    # /api/own-episodes has no login: app/api/own_episodes.py checks its key.
+    PUBLIC_PATHS = ("/login", "/request-access", "/submit-access-request", "/api/own-episodes")
+    PUBLIC_PREFIXES = ("/static/", "/feeds/", "/feed/", "/audio/", "/video/", "/api/own-episodes/")
     if path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES):
         return await call_next(request)
 

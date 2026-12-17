@@ -116,6 +116,11 @@ async def lifespan(app: FastAPI):
     logger.info("Starting Podcast Ad Remover...")
     init_db()
     logger.info(f"Database initialized at {settings.DB_PATH}")
+    try:
+        from app.core.own_show import recover_uploads
+        recover_uploads()
+    except Exception as e:
+        logger.error(f"Could not tidy interrupted own-episode uploads: {e}")
     import os
     if os.path.exists(settings.DB_PATH):
         size = os.path.getsize(settings.DB_PATH)
@@ -186,6 +191,7 @@ from app.api import subscriptions
 from app.api import discovery as discovery_routes
 from app.api import audio_routes
 from app.api import video_routes
+from app.api import own_episodes
 from app.web import router as web_router
 from app.web.middleware import feed_auth_middleware
 from app.web.auth import auth_middleware
@@ -225,6 +231,7 @@ configure_error_handlers(app)
 
 app.include_router(subscriptions.router, prefix="/api")
 app.include_router(discovery_routes.router, prefix="/api")
+app.include_router(own_episodes.router, prefix="/api")
 app.include_router(audio_routes.router)  # Dynamic audio serving with listen tracking
 app.include_router(video_routes.router)  # Dynamic video serving with view tracking
 app.include_router(web_router.router)
