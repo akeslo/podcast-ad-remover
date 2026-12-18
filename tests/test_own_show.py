@@ -269,6 +269,10 @@ def test_retention_keeps_75(data):
     from app.core.retention import select_expired_episodes
 
     sub = own_show()
+    # The count is the backstop behind the 3-day rule: switch the days off to see it alone.
+    with get_db_connection() as conn:
+        conn.execute("UPDATE subscriptions SET retention_days = NULL WHERE id = ?", (sub.id,))
+        conn.commit()
     ids = [add_own_episode(sub.id, f"markets-2026-{1 + i // 28:02d}-{1 + i % 28:02d}-am",
                            pub=f"2026-{1 + i // 28:02d}-{1 + i % 28:02d} 10:00:00") for i in range(76)]
     with get_db_connection() as conn:
