@@ -37,6 +37,7 @@ OWN_DESCRIPTION = "What moved the markets and what is coming up."
 COVER_NAME = "cover.png"
 COVER_SOURCE = os.path.join(os.path.dirname(__file__), "..", "web", "static", f"{OWN_SLUG}.png")
 OWN_RETENTION_LIMIT = 75  # about 30 days at 17 episodes a week
+OWN_RETENTION_DAYS = 3  # Kes: "have it save 3 days of episodes" (2026-12-17)
 # The spare voice, whatever voice the rest of the app is set to.
 OWN_PIPER_MODEL = "en_US-amy-medium.onnx"
 PIPER_TIMEOUT_SECONDS = 15 * 60
@@ -79,11 +80,11 @@ def ensure_own_show() -> Subscription:
             """
             INSERT OR IGNORE INTO subscriptions
                 (feed_url, title, slug, description, image_url, source_type,
-                 retention_limit, in_unified, remove_ads, remove_promos)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0)
+                 retention_limit, retention_days, in_unified, remove_ads, remove_promos)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0)
             """,
             (OWN_FEED_URL, OWN_TITLE, OWN_SLUG, OWN_DESCRIPTION, image_url,
-             OWN_SOURCE_TYPE, OWN_RETENTION_LIMIT),
+             OWN_SOURCE_TYPE, OWN_RETENTION_LIMIT, OWN_RETENTION_DAYS),
         )
         conn.commit()
     sub = repo.get_by_url(OWN_FEED_URL)

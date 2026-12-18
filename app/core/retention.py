@@ -63,6 +63,7 @@ logger = logging.getLogger(__name__)
 REASON_MANUAL_EXPIRED = "manual download past manual_retention_days"
 REASON_OVER_LIMIT = "auto download beyond retention_limit"
 REASON_FAILED_ABANDONED = "failed with no scheduled retry, past FAILED_RETENTION_DAYS"
+REASON_OWN_PAST_DAYS = "own show episode older than retention_days"
 
 
 @dataclass(frozen=True)
@@ -166,6 +167,35 @@ def _rows_failed_abandoned(conn) -> list[ExpiredEpisode]:
     ]
 
 
+def _rows_own_past_days(conn) -> list[ExpiredEpisode]:
+    """
+    Episodes of our own show published more than retention_days ago.
+
+    Only the show we publish ourselves keeps by age: its episodes come on a
+    clock (morning, midday, evening), so "the last N days" is the rule Kes
+    asked for. Outside shows keep by count; their retention_days column was
+    never enforced and stays that way, so this cannot touch them.
+
+    pub_date is stored in UTC, the same clock as SQLite's 'now'. A row with no
+    pub_date, or a show with no retention_days, is kept.
+    """
+    cursor = conn.execute("""
+        SELECT e.id, e.title, e.guid, s.slug
+        FROM episodes e
+        JOIN subscriptions s ON e.subscription_id = s.id
+        WHERE s.source_type = 'own'
+          AND e.status = 'completed'
+          AND s.retention_days IS NOT NULL
+          AND s.retention_days > 0
+          AND e.pub_date IS NOT NULL
+          AND datetime(e.pub_date) < datetime('now', '-' || s.retention_days || ' days')
+    """)
+    return [
+        ExpiredEpisode(row["id"], row["title"], REASON_OWN_PAST_DAYS, row["slug"], row["guid"])
+        for row in cursor.fetchall()
+    ]
+
+
 def select_expired_episodes(conn) -> list[ExpiredEpisode]:
     """
     Every episode retention would reclaim, deduplicated by id.
@@ -177,7 +207,8 @@ def select_expired_episodes(conn) -> list[ExpiredEpisode]:
     less, never more.
     """
     found: dict[int, ExpiredEpisode] = {}
-    for selector in (_rows_manual_expired, _rows_over_limit, _rows_failed_abandoned):
+    for selector in (_rows_manual_expired, _rows_over_limit, _rows_failed_abandoned,
+                     _rows_own_past_days):
         try:
             for item in selector(conn):
                 found.setdefault(item.id, item)
