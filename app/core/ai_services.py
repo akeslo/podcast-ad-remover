@@ -1311,9 +1311,10 @@ class AdDetector:
             
             # Run the worker script
             proc = await asyncio.create_subprocess_exec(
-                sys.executable, script_path, output_path, 
+                sys.executable, script_path,
                 "--model", piper_model_file,
                 "--models-dir", settings.MODELS_DIR,
+                env={**os.environ, "TTS_OUTPUT_PATH": output_path},
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE
