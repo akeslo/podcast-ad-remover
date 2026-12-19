@@ -26,7 +26,13 @@ router = APIRouter()
 MAX_AUDIO_BYTES = 40 * 1024 * 1024
 MAX_FIELD_BYTES = 256 * 1024
 MAX_FIELDS = 8
-GUID = re.compile(r"markets-[0-9]{4}-[0-9]{2}-[0-9]{2}-(am|mid|pm|week|ahead)(-r[0-9])?")
+# Two shapes: the Markets briefing's dated slots, and any /podcast episode as
+# podcast-<slug>-ep<N>, where the slug is kebab-case lowercase words and N the
+# episode number (same pattern as hermit-kit's podcast skill, PR 441).
+GUID = re.compile(
+    r"markets-[0-9]{4}-[0-9]{2}-[0-9]{2}-(am|mid|pm|week|ahead)(-r[0-9])?"
+    r"|podcast-[a-z0-9]+(?:-[a-z0-9]+)*-ep[0-9]+"
+)
 
 
 class _TooLarge(MultiPartException):
