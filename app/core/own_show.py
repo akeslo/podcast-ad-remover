@@ -16,10 +16,13 @@ import subprocess
 import sys
 import threading
 import uuid
-import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
+from xml.etree.ElementTree import ParseError
+
+from defusedxml import ElementTree as DET
+from defusedxml.common import DefusedXmlException
 
 from app.core.config import settings
 from app.core.models import Subscription
@@ -347,9 +350,11 @@ def upload_status(guid: str) -> dict | None:
 
 def _in_feed(guid: str) -> bool:
     """Read from the feed file itself, which is what podcast apps get."""
+    # defusedxml, not plain ElementTree: the file is written by this app, but a
+    # stray DOCTYPE or entity should degrade to "not in feed", not expand.
     try:
-        root = ET.parse(os.path.join(settings.FEEDS_DIR, f"{OWN_SLUG}.xml")).getroot()
-    except (OSError, ET.ParseError):
+        root = DET.parse(os.path.join(settings.FEEDS_DIR, f"{OWN_SLUG}.xml")).getroot()
+    except (OSError, ParseError, DefusedXmlException):
         return False
     return any(item.findtext("guid") == guid for item in root.iter("item"))
 

@@ -67,7 +67,11 @@ jobs:
       # Merged is not deployed. The host runs no watchtower for this container, so a
       # green build here means the registry is current and nothing more; the deploy is
       # still a pull and recreate on the box.
+      # The tag rides in as an env var, not interpolated into the script: a
+      # dispatch input is free text, and free text in a run block is a command.
       - name: Say what was published
+        env:
+          TAG: ${{ github.event.inputs.tag || 'mobile-redesign' }}
         run: |
-          echo "Pushed ghcr.io/akeslo/podcast-ad-remover:${{ github.event.inputs.tag || 'mobile-redesign' }}"
+          echo "Pushed ghcr.io/akeslo/podcast-ad-remover:${TAG}"
           echo "Deploy it with: docker compose pull && docker compose up -d"
