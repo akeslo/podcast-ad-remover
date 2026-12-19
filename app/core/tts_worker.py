@@ -8,12 +8,15 @@ import logging
 
 def main():
     parser = argparse.ArgumentParser(description="Piper TTS Worker")
-    parser.add_argument("output_path", nargs="?", help="Path to save the output WAV")
+    parser.add_argument("output_path", nargs="?", help="Path to save the output WAV (or TTS_OUTPUT_PATH)")
     parser.add_argument("--model", required=True, help="Model filename (in models/piper/) or absolute path")
     parser.add_argument("--models-dir", help="Base models directory")
     parser.add_argument("--check", action="store_true", help="Only check if model loads")
     
     args = parser.parse_args()
+    # The app passes the path in the environment, so the command line is the same for every episode
+    # and a process monitor can learn it once.
+    args.output_path = args.output_path or os.environ.get("TTS_OUTPUT_PATH")
     
     try:
         from piper import PiperVoice

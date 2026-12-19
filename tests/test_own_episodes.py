@@ -302,7 +302,7 @@ def test_missing_audio_uses_amy(home, monkeypatch):
 
     async def run(*command, **kwargs):
         spoken.append(command[command.index("--model") + 1])
-        Path(command[2]).write_bytes(b"WAV")
+        Path(kwargs["env"]["TTS_OUTPUT_PATH"]).write_bytes(b"WAV")
         return Done()
 
     def to_mp3(wav, mp3):
