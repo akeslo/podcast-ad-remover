@@ -163,7 +163,9 @@ def test_works_when_the_site_login_is_on(home):
 
 @pytest.mark.parametrize("guid", ["", "other", "markets-2026-12-17-noon", "markets-2026-12-17-am-r12",
                                   "markets-2026-12-17-am\n", "../markets-2026-12-17-am",
-                                  "markets-٢026-12-17-am"])
+                                  "markets-٢026-12-17-am", "podcast-ep1", "podcast-ocean-ep",
+                                  "podcast-ocean-salt-ep1x", "podcast-Ocean-salt-ep1",
+                                  "podcast-ocean-salt-ep1-2"])
 def test_refuses_bad_guid(home, guid):
     assert post(home, guid=guid).status_code == 422
     assert rows() == 0
@@ -174,6 +176,23 @@ def test_accepts_every_slot(home, slot):
     guid = f"markets-2026-12-17-{slot}"
     assert post(home, guid=guid).status_code == 202
     assert state(home, guid)["state"] == "ready"
+
+
+@pytest.mark.parametrize("guid", ["podcast-ocean-salt-ep1", "podcast-x-ep0", "podcast-a-b-c-ep12",
+                                  "podcast-ep-ep1", "podcast-2026-ep9"])
+def test_accepts_podcast_guids(home, guid):
+    assert post(home, guid=guid).status_code == 202
+    status = state(home, guid)
+    assert status["state"] == "ready"
+    assert status["in_feed"] is True
+
+
+def test_podcast_episode_lands_in_the_show_feed(home):
+    assert post(home, guid="podcast-ocean-salt-ep1", title="Ocean salt",
+                notes="<p>Salt.</p>", script="Sea salt.").status_code == 202
+    (item,) = feed_items()
+    assert item.find("guid").text == "podcast-ocean-salt-ep1"
+    assert item.find("title").text == "Ocean salt"
 
 
 @pytest.mark.parametrize("change", [{"title": " "}, {"script": ""}, {"pub_date": "soon"},
