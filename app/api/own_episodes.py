@@ -72,7 +72,10 @@ def _problem(form) -> str | None:
     for name in ("guid", "title", "pub_date", "notes", "script"):
         if not isinstance(form.get(name), str):
             return f"{name} is missing"
-    if not GUID.fullmatch(form["guid"]):
+    series = form.get("series_title", "")
+    if not isinstance(series, str) or len(series)>120 or (series and not form["guid"].startswith("podcast-")):
+        return "invalid series title"
+    if len(form["guid"])>180 or not GUID.fullmatch(form["guid"]):
         return "guid is not valid"
     if not clean_text(form["title"]) or not form["script"].strip():
         return "title or script is empty"
@@ -129,7 +132,7 @@ async def upload_own_episode(request: Request):
         {"guid": guid, "state": "saving"}, status_code=202,
         background=BackgroundTask(
             save_own_episode, guid, form["title"], form["pub_date"], form["notes"], form["script"],
-            audio_path, upload_id=upload_id))
+            audio_path, upload_id=upload_id, series_title=clean_text(form.get("series_title",""))))
 
 
 def _copy(source, path: str) -> None:

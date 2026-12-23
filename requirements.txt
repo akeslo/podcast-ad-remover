@@ -18,3 +18,4 @@ cryptography>=51.0.1
 itsdangerous
 yt-dlp[default]>=2026.8.19
 deno>=2.3
+Pillow>=11

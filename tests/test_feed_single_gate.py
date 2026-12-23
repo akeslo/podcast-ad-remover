@@ -36,8 +36,12 @@ def _set_settings(**columns):
 
 
 @pytest.fixture
-def unified_feed():
+def unified_feed(monkeypatch):
     """Standalone feed auth, with a real unified.xml on disk."""
+    # These credential tests supply their own XML instead of database rows.
+    from app.core.rss_gen import RSSGenerator
+    monkeypatch.setattr(RSSGenerator, "generate_unified_feed", lambda self: None)
+    monkeypatch.setattr(RSSGenerator, "generate_feed", lambda self, sid: None)
     from app.infra.database import ensure_global_feed_token
 
     _set_settings(auth_enabled=0, enable_feed_auth=1, feed_auth_username="feeduser")

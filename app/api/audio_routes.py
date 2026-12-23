@@ -38,6 +38,16 @@ async def serve_audio(path: str, request: Request):
     Path format: {subscription_slug}/{episode_guid}/{filename}
     or: {subscription_slug}/{filename}
     """
+    # A cached feed may still name the original show after promotion.
+    parts = path.split("/")
+    if len(parts)==3 and parts[0] in ("markets-briefing","hermit-podcasts") and parts[1].startswith("podcast-"):
+        from app.infra.database import get_db_connection
+        with get_db_connection() as conn:
+            current = conn.execute("""SELECT s.slug,e.status FROM episodes e JOIN subscriptions s
+                ON s.id=e.subscription_id WHERE s.source_type='own' AND e.guid=?""",(parts[1],)).fetchone()
+        if not current or current["status"] != "completed":
+            raise HTTPException(404)
+        path = "/".join([current["slug"],*parts[1:]])
     # Build full file path
     file_path = Path(settings.PODCASTS_DIR) / path
 

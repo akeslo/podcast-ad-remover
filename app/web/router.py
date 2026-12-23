@@ -11,6 +11,7 @@ from app.infra.database import get_db_connection
 from app.core.config import settings as app_settings
 from datetime import datetime
 import os
+import asyncio
 import logging
 
 logger = logging.getLogger(__name__)
@@ -1974,6 +1975,31 @@ async def get_subscription_episodes_api(id: int, limit: int = 20, offset: int = 
         "subscription_slug": sub.slug
     }
 
+@router.get("/subscriptions/{id}/art.png")
+def original_art(id: int):
+    from fastapi.responses import FileResponse
+    sub = SubscriptionRepository().get_by_id(id)
+    if not sub or sub.source_type != "own":
+        raise HTTPException(404)
+    return FileResponse(os.path.join(app_settings.PODCASTS_DIR,sub.slug,"cover.png"),media_type="image/png")
+
+
+@router.post("/subscriptions/{id}/publishing",dependencies=[Depends(require_user_action)])
+def publishing(id: int, retention_days: int = Form(...), in_unified: bool = Form(False)):
+    from app.core.rss_gen import RSSGenerator
+    if retention_days not in (0,3,7,14,30,90,365):
+        raise HTTPException(422)
+    with get_db_connection() as conn:
+        if not conn.execute("""UPDATE subscriptions SET retention_days=?,in_unified=?
+            WHERE id=? AND source_type='own'""",(retention_days,in_unified,id)).rowcount:
+            raise HTTPException(404)
+        conn.commit()
+    gen = RSSGenerator()
+    gen.generate_feed(id)
+    gen.generate_unified_feed()
+    return RedirectResponse(f"/subscriptions/{id}",status_code=303)
+
+
 @router.post("/subscriptions/{id}/settings", dependencies=[Depends(require_user_action)])
 async def update_settings(
     id: int,
@@ -2208,9 +2234,7 @@ async def get_individual_feed(slug: str, request: Request):
         raise HTTPException(status_code=404, detail="Feed not found")
         
     file_path = os.path.join(app_settings.FEEDS_DIR, f"{slug}.xml")
-    if not os.path.exists(file_path):
-        gen = RSSGenerator()
-        gen.generate_feed(sub.id)
+    await asyncio.to_thread(RSSGenerator().generate_feed,sub.id)
         
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="Feed generation failed")
@@ -2258,11 +2282,8 @@ async def get_unified_feed(request: Request):
     settings = get_global_settings()
 
     file_path = os.path.join(app_settings.FEEDS_DIR, "unified.xml")
-    if not os.path.exists(file_path):
-        # Generate on demand if missing
-        from app.core.rss_gen import RSSGenerator
-        gen = RSSGenerator()
-        gen.generate_unified_feed()
+    from app.core.rss_gen import RSSGenerator
+    await asyncio.to_thread(RSSGenerator().generate_unified_feed)
 
     cache_headers = {
         "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
