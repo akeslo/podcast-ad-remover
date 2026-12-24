@@ -107,3 +107,24 @@ def test_headers_present_on_404_json_response(client):
     assert response.status_code == 404
     assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert "Content-Security-Policy" in response.headers
+
+
+def test_html_pages_carry_no_store_cache_control(client):
+    # ZAP 10015 (Re-examine Cache-control Directives): the session UI is
+    # dynamic, so the middleware pins no-cache, no-store, must-revalidate on
+    # HTML responses that set no Cache-Control of their own. /login renders
+    # login.html and sets none.
+    response = client.get("/login")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert response.headers["Cache-Control"] == "no-cache, no-store, must-revalidate"
+
+
+def test_cache_control_gate_leaves_non_html_responses_alone(client):
+    # The gate is content-type based on purpose: /health is JSON and keeps
+    # serving without a Cache-Control header. Audio, video and the mounted
+    # static files are untouched the same way; the feed routes set their own
+    # Cache-Control and are not text/html, so they keep it.
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert "cache-control" not in response.headers

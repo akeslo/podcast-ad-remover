@@ -331,10 +331,105 @@ def recover_uploads() -> None:
         _remove(os.path.join(folder, name))
 
 
+CUSTOM = "hermit-podcasts"
+PODCAST = re.compile(r"podcast-([a-z0-9]+(?:-[a-z0-9]+)*)-ep([0-9]+)")
+
+
+def _custom_show(slug, title):
+    from app.core.rss_gen import RSSGenerator
+    from app.core.show_art import make_cover
+    feed = OWN_URL_SCHEME + slug
+    url = f"{RSSGenerator()._get_base_url()}/audio/{slug}/{COVER_NAME}"
+    with get_db_connection() as conn:
+        conn.execute("""INSERT OR IGNORE INTO subscriptions
+            (feed_url,title,slug,description,image_url,source_type,retention_limit,
+             retention_days,in_unified,remove_ads,remove_promos)
+            VALUES (?,?,?,?,?,'own',2147483647,0,1,0,0)""",
+            (feed,title,slug,"Original episodes from Hermit." if slug == CUSTOM else title,url))
+        conn.execute("UPDATE subscriptions SET image_url=? WHERE feed_url=? AND image_url != ?",(url,feed,url))
+        conn.commit()
+    sub = SubscriptionRepository().get_by_url(feed)
+    if not sub or sub.source_type != 'own' or sub.slug != slug:
+        raise BadUpload("Subscription name is in use")
+    make_cover(sub)
+    return sub
+
+
+def _route(guid, title, series_title=""):
+    """Promote a one-off when another part arrives, even from older clients."""
+    match = PODCAST.fullmatch(guid)
+    if not match:
+        return ensure_own_show()
+    key, number = match.groups()
+    slug = "series-" + key
+    with get_db_connection() as conn:
+        rows = conn.execute("""SELECT e.id,e.guid,e.title,e.local_filename,s.id AS sid,s.slug
+            FROM episodes e JOIN subscriptions s ON s.id=e.subscription_id
+            WHERE s.source_type='own' AND e.guid LIKE ? ORDER BY e.id""",
+            ("podcast-"+key+"-ep%",)).fetchall()
+    rows = [r for r in rows if r['guid'].rsplit('-ep',1)[0] == 'podcast-'+key]
+    multi = series_title or number not in ('0','1') or any(
+        r['guid'] != guid or r['slug'] == slug for r in rows)
+    if multi:
+        names = [r['title'].split(':',1)[0] for r in rows if ':' in r['title']]
+        name = series_title or (names[0] if names and len(set(names)) == 1 else key.replace('-',' ').title())
+        sub = _custom_show(slug,clean_text(name)[:120])
+    else:
+        sub = _custom_show(CUSTOM,"Hermit Podcasts")
+    moved = set()
+    with get_db_connection() as conn:
+        for r in rows:
+            if r['sid'] == sub.id:
+                continue
+            path = r['local_filename']
+            if path and os.path.isfile(path):
+                # Link before committing. Cached enclosure URLs keep working and
+                # no audio bytes are copied. The old directory can age out safely.
+                folder = settings.get_episode_dir(sub.slug,r['guid'])
+                os.makedirs(folder,exist_ok=True)
+                new = os.path.join(folder,os.path.basename(path))
+                if not os.path.exists(new):
+                    os.link(path,new)
+                elif not os.path.samefile(path,new):
+                    raise BadUpload("Audio name conflict")
+                path = new
+            conn.execute("UPDATE episodes SET subscription_id=?,original_url=?,local_filename=? WHERE id=?",
+                         (sub.id,sub.feed_url+'/'+r['guid'],path,r['id']))
+            moved.add(r['sid'])
+        conn.commit()
+    if moved:
+        from app.core.rss_gen import RSSGenerator
+        gen = RSSGenerator()
+        for sid in moved | {sub.id}:
+            gen.generate_feed(sid)
+        gen.generate_unified_feed()
+    return sub
+
+
+def _reorganize():
+    from app.core.rss_gen import RSSGenerator
+    with get_db_connection() as conn:
+        legacy = conn.execute("""SELECT e.guid,e.title FROM episodes e JOIN subscriptions s
+            ON s.id=e.subscription_id WHERE s.feed_url=? AND e.guid LIKE 'podcast-%'""",
+            (OWN_FEED_URL,)).fetchall()
+    handled = set()
+    for row in legacy:
+        match = PODCAST.fullmatch(row['guid'])
+        if match and match[1] not in handled:
+            _route(row['guid'],row['title'])
+            handled.add(match[1])
+    gen = RSSGenerator()
+    for sub in SubscriptionRepository().get_all():
+        if sub.source_type == 'own':
+            gen.generate_feed(sub.id)
+    gen.generate_unified_feed()
+
+
 def on_startup() -> None:
     recover_uploads()
     if SubscriptionRepository().get_by_url(OWN_FEED_URL):
         ensure_own_show()
+        _reorganize()
 
 
 def upload_status(guid: str) -> dict | None:
@@ -353,14 +448,19 @@ def _in_feed(guid: str) -> bool:
     # defusedxml, not plain ElementTree: the file is written by this app, but a
     # stray DOCTYPE or entity should degrade to "not in feed", not expand.
     try:
-        root = DET.parse(os.path.join(settings.FEEDS_DIR, f"{OWN_SLUG}.xml")).getroot()
+        with get_db_connection() as conn:
+            row = conn.execute("""SELECT s.slug FROM episodes e JOIN subscriptions s
+                ON s.id=e.subscription_id WHERE e.guid=? AND s.source_type='own'""",(guid,)).fetchone()
+        if not row:
+            return False
+        root = DET.parse(os.path.join(settings.FEEDS_DIR, f"{row['slug']}.xml")).getroot()
     except (OSError, ParseError, DefusedXmlException):
         return False
     return any(item.findtext("guid") == guid for item in root.iter("item"))
 
 
 def save_own_episode(guid: str, title: str, pub_date: str, notes: str, script: str,
-                     audio_path: str | None, upload_id: int | None = None) -> None:
+                     audio_path: str | None, upload_id: int | None = None, series_title: str = "") -> None:
     """Check the audio, or make it with Piper, then publish the episode.
 
     Takes over the file at `audio_path`. Nothing published changes until the
@@ -379,7 +479,7 @@ def save_own_episode(guid: str, title: str, pub_date: str, notes: str, script: s
                     (guid, upload_id)).fetchone()
             if newer:
                 raise BadUpload("a newer upload is already published")
-            _publish(guid, title, pub_date, notes, audio_path, seconds, upload_id)
+            _publish(guid, title, pub_date, notes, audio_path, seconds, upload_id, series_title)
             _finish_upload(upload_id, "ready", seconds)
         logger.info(f"Published own episode {guid}")
     except Exception as e:
@@ -389,14 +489,14 @@ def save_own_episode(guid: str, title: str, pub_date: str, notes: str, script: s
         _remove(audio_path)
 
 
-def _publish(guid, title, pub_date, notes, audio_path, seconds, upload_id) -> None:
+def _publish(guid, title, pub_date, notes, audio_path, seconds, upload_id, series_title) -> None:
     from app.core.rss_gen import RSSGenerator
 
     published = datetime.fromisoformat(pub_date)
     offset = int(published.utcoffset().total_seconds() // 60)
     stored_date = published.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
-    sub = ensure_own_show()
+    sub = _route(guid, title, series_title)
     folder = settings.get_episode_dir(sub.slug, guid)
     os.makedirs(folder, exist_ok=True)
     # A new name per upload, so nobody downloads half old and half new audio.
@@ -419,7 +519,7 @@ def _publish(guid, title, pub_date, notes, audio_path, seconds, upload_id) -> No
                     status = 'completed', progress = 100, processed_at = CURRENT_TIMESTAMP,
                     local_filename = excluded.local_filename, file_size = excluded.file_size
                 """,
-                (sub.id, guid, clean_text(title), stored_date, offset, f"{OWN_FEED_URL}/{guid}", seconds,
+                (sub.id, guid, clean_text(title), stored_date, offset, f"{sub.feed_url}/{guid}", seconds,
                  clean_notes(notes), target, size))
             conn.commit()
     except Exception:
@@ -451,8 +551,8 @@ def delete_own_episode(guid: str) -> None:
 
     with get_db_connection() as conn:
         row = conn.execute(
-            "SELECT e.id, s.id AS show_id FROM episodes e JOIN subscriptions s ON s.id = e.subscription_id "
-            "WHERE s.feed_url = ? AND e.guid = ?", (OWN_FEED_URL, guid)).fetchone()
+            "SELECT e.id, s.slug, s.id AS show_id FROM episodes e JOIN subscriptions s ON s.id = e.subscription_id "
+            "WHERE s.source_type = ? AND e.guid = ?", (OWN_SOURCE_TYPE, guid)).fetchone()
         if not row:
             raise ValueError(f"{guid!r} is not an episode of our show")
         if conn.execute("SELECT 1 FROM own_uploads WHERE guid = ? AND state = 'saving'", (guid,)).fetchone():
@@ -465,7 +565,7 @@ def delete_own_episode(guid: str) -> None:
     feeds.generate_feed(row["show_id"])
     feeds.generate_unified_feed()
     # Last, so the feeds never point at audio that is already gone.
-    folder = settings.get_episode_dir(OWN_SLUG, guid)
+    folder = settings.get_episode_dir(row["slug"], guid)
     if os.path.isdir(folder):
         shutil.rmtree(folder)
 

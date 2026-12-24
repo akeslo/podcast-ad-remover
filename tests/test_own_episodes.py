@@ -190,7 +190,7 @@ def test_accepts_podcast_guids(home, guid):
 def test_podcast_episode_lands_in_the_show_feed(home):
     assert post(home, guid="podcast-ocean-salt-ep1", title="Ocean salt",
                 notes="<p>Salt.</p>", script="Sea salt.").status_code == 202
-    (item,) = feed_items()
+    (item,) = ET.parse(feed_path().with_name("hermit-podcasts.xml")).findall("channel/item")
     assert item.find("guid").text == "podcast-ocean-salt-ep1"
     assert item.find("title").text == "Ocean salt"
 
@@ -536,3 +536,63 @@ def test_real_probe_and_conversion(tmp_path):
         fake.write_bytes(content)
         with pytest.raises(BadUpload):
             probe_mp3(str(fake))
+
+
+def test_custom_promotion_and_live_feeds(home):
+    first = 'podcast-gardens-ep1'
+    assert post(home,guid=first).status_code == 202
+    def ids(slug):
+        return {x.text for x in ET.parse(feed_path().with_name(slug+'.xml')).findall('channel/item/guid')}
+    assert ids('hermit-podcasts') == {first}
+    second = 'podcast-gardens-ep2'
+    assert post(home,guid=second).status_code == 202
+    assert ids('series-gardens') == {first,second}
+    assert ids('hermit-podcasts') == set()
+    assert ids('unified') == {first,second}
+    assert state(home,first)['in_feed']
+    assert post(home,guid=first).status_code == 202
+    assert ids('series-gardens') == {first,second}
+
+
+def test_named_series_first_episode(home):
+    assert post(home,guid="podcast-abc-ep1",series_title="ABC").status_code == 202
+    path = feed_path().with_name("series-abc.xml")
+    assert ET.parse(path).findtext("channel/title") == "ABC"
+    path.write_text("stale")
+    assert "podcast-abc-ep1" in home.get("/feeds/series-abc.xml").text
+
+
+def test_database_refresh_preserves_credentials(home):
+    from app.infra.database import get_db_connection, ensure_global_feed_token
+    guid = "podcast-audio-ep1"
+    post(home,guid=guid)
+    with get_db_connection() as c:
+        c.execute("UPDATE app_settings SET enable_feed_auth=1,auth_enabled=0")
+        c.execute("UPDATE episodes SET title='Updated' WHERE guid=?",(guid,))
+        c.commit()
+    token = ensure_global_feed_token()
+    for path in ["/feed/unified","/feeds/hermit-podcasts.xml"]:
+        r = home.get(path,params={"auth":token})
+        assert "Updated" in r.text
+        assert "auth="+token in ET.fromstring(r.text).find("channel/item/enclosure").get("url")
+        assert home.get(path).status_code == 401
+
+
+def test_old_links_survive_series_move_and_feed_toggle(home):
+    from app.infra.database import get_db_connection
+    from app.core import own_show
+    guid = "podcast-serial-ep1"
+    post(home,guid=guid)
+    old = ET.parse(feed_path().with_name("hermit-podcasts.xml")).find("channel/item/enclosure").get("url")
+    post(home,guid="podcast-serial-ep2")
+    with get_db_connection() as conn:
+        sid = conn.execute("SELECT id FROM subscriptions WHERE slug='series-serial'").fetchone()[0]
+    assert home.get(old.removeprefix("https://pods.example")).content == b"MP3 one"
+    assert home.get(f"/subscriptions/{sid}/art.png").content.startswith(bytes.fromhex("89504e47"))
+    page = home.get(f"/subscriptions/{sid}")
+    assert 'Publishing settings' in page.text
+    assert home.post(f"/subscriptions/{sid}/publishing",headers={"Origin":HOME},data={"retention_days":30},follow_redirects=False).status_code == 303
+    assert guid not in home.get("/feed/unified").text
+    assert guid in home.get("/feeds/series-serial.xml").text
+    own_show.delete_own_episode(guid)
+    assert guid not in home.get("/feeds/series-serial.xml").text

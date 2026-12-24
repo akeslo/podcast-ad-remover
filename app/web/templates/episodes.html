@@ -10,18 +10,20 @@
     <div
         class="relative overflow-hidden rounded-3xl p-6 md:p-10 border border-white/5 bg-surface-elevated/40 backdrop-blur-none md:backdrop-blur-md">
         <div class="absolute inset-0 z-0">
-            {% if subscription.image_url %}
+            {# The RSS image needs a feed token. Use the bundled art in the browser. #}
+        {% set web_cover = '/static/markets-briefing.png' if subscription.source_type == 'own' and subscription.slug == 'markets-briefing' else '/subscriptions/' ~ subscription.id ~ '/art.png' if subscription.source_type == 'own' else subscription.image_url %}
+        {% if web_cover %}
             <div class="hidden md:block absolute inset-0 bg-cover bg-center blur-[100px] opacity-30 scale-125"
-                style="background-image: url('{{ subscription.image_url }}');"></div>
+                style="background-image: url('{{ web_cover }}');"></div>
             {% endif %}
             <div class="absolute inset-0 bg-gradient-to-br from-bg-surface/90 via-bg-surface/60 to-transparent"></div>
         </div>
 
         <div class="relative z-10 flex flex-col md:flex-row items-center md:items-start gap-8 md:gap-12">
             <!-- Artwork and Delete Button (mobile) -->
-            {% if subscription.image_url %}
+            {% if web_cover %}
             <div class="shrink-0 relative flex flex-col items-center gap-4">
-                <img src="{{ subscription.image_url }}" alt="{{ subscription.title }}"
+                <img src="{{ web_cover }}" alt="{{ subscription.title }}"
                     class="w-48 h-48 md:w-56 md:h-56 object-cover rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.5)] ring-1 ring-white/10 group-hover:scale-[1.02] transition-transform duration-500">
                 <div class="absolute inset-0 rounded-2xl ring-inset ring-1 ring-white/20 pointer-events-none"></div>
             </div>
@@ -127,10 +129,24 @@
 <div class="card mb-6">
     <div class="flex justify-between items-center mb-4 cursor-pointer"
         onclick="document.getElementById('settings-form').classList.toggle('hidden')">
-        <h3 class="font-display text-xl font-bold">Processing Settings</h3>
+        <h3 class="font-display text-xl font-bold">{{ 'Publishing settings' if subscription.source_type == 'own' else 'Processing Settings' }}</h3>
         <span class="text-text-muted text-sm hover:text-text-secondary transition-colors">Toggle</span>
     </div>
 
+    {% if subscription.source_type == 'own' %}
+    <form id="settings-form" action="/subscriptions/{{ subscription.id }}/publishing" method="POST" class="hidden">
+        <label class="block mb-4"><input type="checkbox" name="in_unified" value="true" {% if subscription.in_unified %}checked{% endif %}> Include in unified feed</label>
+        <label>Keep episodes
+            <select class="select" name="retention_days">
+            {% for days in [0,3,7,14,30,90,365] %}
+                <option value="{{ days }}" {% if (subscription.retention_days or 0)==days %}selected{% endif %}>{{ days ~ ' days' if days else 'Until manually removed' }}</option>
+            {% endfor %}
+            </select>
+        </label>
+        <p class="text-sm text-text-secondary mb-4">Shortening retention removes older episodes at the next cleanup.</p>
+        <button type="submit" class="btn-primary">Save Settings</button>
+    </form>
+    {% else %}
     <form id="settings-form" action="/subscriptions/{{ subscription.id }}/settings" method="POST" class="hidden">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-12">
             <div class="space-y-6">
@@ -239,6 +255,7 @@
             <button type="submit" class="btn-primary">Save Settings</button>
         </div>
     </form>
+    {% endif %}
 </div>
 
 

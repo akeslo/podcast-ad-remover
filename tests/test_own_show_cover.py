@@ -167,3 +167,12 @@ def test_delete_runs_as_a_command(home):
     assert GUID in done.stdout
     assert GUID not in feed().read_text()
     assert COVER_URL in feed().read_text()
+
+
+def test_browser_cover_uses_static_art(data, client):
+    sub = own_show.ensure_own_show()
+    for path in ("/", f"/subscriptions/{sub.id}"):
+        page = client.get(path)
+        assert page.status_code == 200
+        assert 'src="/static/markets-briefing.png"' in page.text
+        assert '/audio/markets-briefing/cover.png' not in page.text

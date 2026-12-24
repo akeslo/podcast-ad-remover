@@ -78,5 +78,16 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # X-XSS-Protection - Legacy header for older browsers
         # Modern browsers use CSP instead, but this provides backward compatibility
         response.headers["X-XSS-Protection"] = "1; mode=block"
-        
+
+        # Cache-Control - the session UI is dynamic: a browser or proxy must
+        # never cache it (OWASP Session Management cheat sheet; ZAP 10015
+        # "Re-examine Cache-control Directives"). HTML pages only, and only
+        # when the route did not set its own: the feed routes keep their
+        # explicit no-store set (app/web/router.py), and audio, video, JSON
+        # and the mounted static files serve with whatever they already send
+        # (podcast clients cache episodes by design).
+        content_type = response.headers.get("content-type", "")
+        if content_type.startswith("text/html") and "cache-control" not in response.headers:
+            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+
         return response
