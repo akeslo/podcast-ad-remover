@@ -1,6 +1,6 @@
 """
-ZAP 10104 (User Agent Fuzzer) against this app, and the proof it is a false
-alarm.
+ZAP 10104 (User Agent Fuzzer) against this app. This file is the proof that it
+is a false alarm.
 
 The rule sends one request again with different User-Agent values and reports
 when the status code or the body hash differs from the original response. The
@@ -12,8 +12,8 @@ Two facts make it fire whatever the header carries:
 
 1. Nothing renders from the User-Agent. The request headers this app reads are
    origin, referer, host, x-forwarded-host, accept, x-requested-with,
-   cf-connecting-ip, authorization and user-agent, and the last of those is
-   only written to the login_attempts table by POST /login (router.py:498 ->
+   cf-connecting-ip, authorization and user-agent; the last of those is only
+   written to the login_attempts table by POST /login (router.py:498 ->
    auth.py:223); no route reads it back into a response.
 2. Every HTML response carries a fresh CSP nonce (security_headers.py:26,
    secrets.token_urlsafe(16) per request), so the body hash ZAP compares is
@@ -23,7 +23,7 @@ Two facts make it fire whatever the header carries:
    exactly one line, the nonce attribute.
 
 So these tests assert the shape of that claim: the fuzzed User-Agents answer
-the same pages as each other once the nonce is removed, and two sends of one
+the same pages as each other once the nonce is removed; two sends of one
 User-Agent differ in that nonce and nothing else.
 """
 import re
