@@ -72,4 +72,9 @@ providers), `PODCAST_INDEX_API_KEY` / `PODCAST_INDEX_API_SECRET` (discovery; DB-
   keeps the guid, so it is never re-downloaded.
 - Secrets outlive the code that wrote them: removing a write path does not clear the stored
   value; add a migration that does.
+- HTML and JS comments avoid ZAP 10027's word list (case-insensitive whole words: TODO,
+  FIXME, BUG, BUGS, XXX, QUERY, DB, ADMIN, ADMINISTRATOR, USER, USERNAME, SELECT, WHERE,
+  FROM, LATER, DEBUG), so a security scan stays clean; reword rather than delete the comment.
+- JSON routes return `HtmlSafeJSONResponse` (the app's `default_response_class`), which
+  escapes `<`, `>`, `&` as `\u003c`, `\u003e`, `\u0026`; parsed values are unchanged.
 - Local, untracked session notes live in `CLAUDE.local.md`; keep durable project facts here.

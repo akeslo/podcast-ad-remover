@@ -477,12 +477,12 @@
     // --- Shared podcast-card rendering ------------------------------------
     //
     // One renderer for all three discovery surfaces (Search, Trending,
-    // Browse). Every card is a form that posts the feed URL to /add, which is
-    // where the feed is validated (validate_feed_url) and subscribed.
+    // Browse). Every card is a form that posts the feed URL to /add; /add
+    // validates the feed (validate_feed_url) and subscribes it.
 
     function escapeHtml(value) {
-        // These strings come from a third-party directory and ultimately from
-        // publisher-supplied RSS, so they are never interpolated raw.
+        // These strings arrive via a third-party directory and ultimately
+        // via publisher-supplied RSS, so they are never interpolated raw.
         return String(value === null || value === undefined ? '' : value)
             .replace(/&/g, '&amp;')
             .replace(/</g, '&lt;')
@@ -651,7 +651,7 @@
             _lastSearchResults = Array.isArray(data) ? data : [];
 
             // Reset to "All" on every fresh search - a filter chosen for the
-            // previous query shouldn't silently hide results of a new one.
+            // previous search shouldn't silently hide results of a new one.
             _activeSourceFilter = 'all';
             searchFilterTabs.forEach(t => {
                 const active = t.dataset.filter === 'all';

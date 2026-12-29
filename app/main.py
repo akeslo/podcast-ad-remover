@@ -193,6 +193,7 @@ from app.api import audio_routes
 from app.api import video_routes
 from app.api import own_episodes
 from app.web import router as web_router
+from app.web.json_response import HtmlSafeJSONResponse
 from app.web.middleware import feed_auth_middleware
 from app.web.auth import auth_middleware
 from app.web.security_headers import SecurityHeadersMiddleware
@@ -204,7 +205,12 @@ app = FastAPI(
     lifespan=lifespan,
     debug=settings.ENVIRONMENT != "production",  # Disable debug in production
     docs_url="/api/docs" if settings.ENVIRONMENT != "production" else None,  # Hide docs in production
-    redoc_url="/api/redoc" if settings.ENVIRONMENT != "production" else None  # Hide redoc in production
+    redoc_url="/api/redoc" if settings.ENVIRONMENT != "production" else None,  # Hide redoc in production
+    # Every dict-returning route serialises through this (ZAP 40014: JSON
+    # responses escape < > & so no HTML consumer can execute them). Routes that
+    # return a Response themselves - templates, redirects, files, the explicit
+    # JSONResponse helpers - are untouched.
+    default_response_class=HtmlSafeJSONResponse,
 )
 
 # SESSION_SECRET_KEY has no default in source. If unset it is read from

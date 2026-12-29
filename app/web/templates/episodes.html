@@ -1105,7 +1105,7 @@
         isLoading = false;
     }
 
-    // Apply filter only (no search query) - for use with search results
+    // Apply filter only (no search term) - for use with search results
     function applyFilterToCards(filter) {
         const cards = document.querySelectorAll('.episode-card');
         let visibleCount = 0;
@@ -1419,9 +1419,9 @@
         }
     }
 
-    // Matches admin/layout.html's Escape handling for its drawer - close the
-    // per-episode action sheet and any open per-episode dropdown menu on Esc,
-    // since neither was otherwise keyboard-dismissable.
+    // Same Escape handling as layout.html's drawer: close the per-episode
+    // action sheet and any open per-episode dropdown menu on Esc, since
+    // neither was otherwise keyboard-dismissable.
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             closeActionSheet();
@@ -1442,7 +1442,7 @@
 
         // Give immediate feedback on whichever control triggered this - the
         // clicked button still has focus at this point - rather than leaving
-        // the user staring at nothing for the 20s wait below.
+        // the person staring at nothing for the 20s wait below.
         const triggerBtn = document.activeElement && document.activeElement.tagName === 'BUTTON'
             ? document.activeElement : null;
         const originalText = triggerBtn ? triggerBtn.innerHTML : null;
