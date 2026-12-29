@@ -75,6 +75,11 @@ providers), `PODCAST_INDEX_API_KEY` / `PODCAST_INDEX_API_SECRET` (discovery; DB-
 - HTML and JS comments avoid ZAP 10027's word list (case-insensitive whole words: TODO,
   FIXME, BUG, BUGS, XXX, QUERY, DB, ADMIN, ADMINISTRATOR, USER, USERNAME, SELECT, WHERE,
   FROM, LATER, DEBUG), so a security scan stays clean; reword rather than delete the comment.
+- ZAP 10104 (User Agent Fuzzer) is a standing false alarm here and stays accepted: no route
+  reads the `User-Agent` into a response (`router.py:498` only writes it to `login_attempts`
+  on POST `/login`), and every HTML response carries a per-request CSP nonce
+  (`security_headers.py:26`), so the rule's body-hash comparison can never match whatever the
+  header says. `tests/test_user_agent_fuzzer.py` pins the proof.
 - JSON routes return `HtmlSafeJSONResponse` (the app's `default_response_class`), which
   escapes `<`, `>`, `&` as `\u003c`, `\u003e`, `\u0026`; parsed values are unchanged.
 - Local, untracked session notes live in `CLAUDE.local.md`; keep durable project facts here.
