@@ -375,7 +375,7 @@
     class GeminiKeyManager {
         constructor(initialKeys) {
             this.keys = [];
-            // Parse initial keys from DB
+            // Parse the initial keys out of the database
             if (initialKeys) {
                 try {
                     if (typeof initialKeys === 'string') {
@@ -477,7 +477,7 @@
         const formData = new FormData();
         formData.append('provider', provider);
 
-        // For Gemini, use the first key from multi-key manager
+        // For Gemini, use the first key of the multi-key manager
         if (provider === 'gemini') {
             const keys = geminiKeyManager.keys.filter(k => k && k.trim());
             if (keys.length > 0) {
